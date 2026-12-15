@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seven Secrets · Playtest</title>
+<!--
+  Seven Secrets playtest app (the dice game inside "Death With Dice").
+  Single self-contained file: open it in any browser, works offline.
+  Rules source: ../Rules.txt. Interpretations and how to add variants: ../Claude/
+  To add a rule variant: add an entry to VARIANTS, then read it in the engine with rule('id').
+-->
+<style>
+  :root {
+    --bg: #121016; --panel: #1c1922; --panel2: #25212d; --line: #3a3445;
+    --text: #e9e4f0; --muted: #9a92a8; --accent: #c9a0ff; --good: #7fdc8a;
+    --bad: #ff6f7d; --warn: #ffc864; --chip: #2f2a39;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .5px; }
+  h2 { font-size: 15px; margin: 0 0 8px; color: var(--accent); }
+  h3 { font-size: 13px; margin: 12px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+           border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: #5b3f8c; border-color: #7d5bb8; font-weight: 600; }
+  button.danger { border-color: #7a3540; }
+  button.small { padding: 2px 7px; font-size: 12px; }
+  input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+                  border-radius: 5px; padding: 4px 6px; font: inherit; }
+  input[type=number] { width: 64px; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+           padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; z-index: 5; }
+  header .phase { color: var(--warn); font-weight: 600; }
+  header .spacer { flex: 1; }
+  main { padding: 14px 16px; }
+  .layout { display: grid; grid-template-columns: 1fr 320px; gap: 14px; align-items: start; }
+  @media (max-width: 950px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+  .pcard { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 10px; position: relative; }
+  .pcard.turn { border-color: var(--warn); box-shadow: 0 0 14px rgba(255,200,100,.25); }
+  .pcard.prompt { border-color: var(--accent); box-shadow: 0 0 14px rgba(201,160,255,.3); }
+  .pcard.out { opacity: .45; }
+  .pcard.winner { border-color: var(--good); }
+  .pname { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--chip); color: var(--muted); }
+  .badge.bust { background: #4a1f27; color: var(--bad); }
+  .badge.stuck { background: #2d3442; color: #9cc3ff; }
+  .badge.hit { background: #1f4a2a; color: var(--good); }
+  .badge.out { background: #3a1f1f; color: var(--bad); }
+  .badge.win { background: #1f4a2a; color: var(--good); }
+  .score { position: absolute; top: 10px; right: 10px; text-align: right; font-size: 12px; color: var(--muted); }
+  .score b { font-size: 18px; color: var(--text); }
+  .total { font-size: 34px; font-weight: 800; margin: 6px 0 2px; }
+  .total.bust { color: var(--bad); } .total.hit { color: var(--good); }
+  .rolls { display: flex; flex-wrap: wrap; gap: 5px; min-height: 30px; }
+  .die { display: inline-flex; flex-direction: column; align-items: center; min-width: 40px;
+         padding: 3px 6px; border-radius: 7px; background: #f2ecdf; color: #1b1620; font-weight: 800; }
+  .die small { font-size: 10px; font-weight: 600; opacity: .65; }
+  .die.extra { background: #ffe1a8; }
+  .die.dbl { background: #b9f0ff; }
+  .die.neg { background: #ffb3bd; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 12px;
+          background: var(--chip); border: 1px solid var(--line); font-size: 12px; }
+  .chip.dd { border-color: #3d8ea3; color: #b9f0ff; }
+  .chip button { padding: 0 4px; border: none; background: none; color: var(--muted); }
+  button.chip { cursor: pointer; }
+  button.chip:hover { border-color: var(--warn); color: var(--warn); }
+  .box { margin-top: 8px; padding: 8px; border-radius: 8px; background: var(--panel2); }
+  .box.ask { border: 1px solid var(--accent); }
+  .box .row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 5px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .log { max-height: 420px; overflow-y: auto; font-size: 12px; }
+  .log div { padding: 2px 0; border-bottom: 1px dashed #2b2633; }
+  .log .round { color: var(--accent); font-weight: 700; }
+  .log .result { color: var(--good); }
+  .log .bad { color: var(--bad); }
+  .rule { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 5px 0; border-bottom: 1px solid #2a2532; }
+  .rule .desc { grid-column: 2; font-size: 12px; color: var(--muted); }
+  .rule select { max-width: 170px; }
+  .setup-grid { display: grid; grid-template-columns: 1fr 380px; gap: 14px; align-items: start; }
+  @media (max-width: 950px) { .setup-grid { grid-template-columns: 1fr; } }
+  .field { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+  .field label { min-width: 90px; color: var(--muted); font-size: 12px; }
+  .summary { font-size: 13px; }
+  .summary b { color: var(--good); }
+  details summary { cursor: pointer; color: var(--muted); }
+  pre.rules { white-space: pre-wrap; font-size: 12px; background: var(--panel2); padding: 8px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+
+/* =====================================================================
+   RULE VARIANTS REGISTRY
+   Each entry becomes a control on the setup screen. The engine reads the
+   value with rule('id'). To add a variant: add an entry here, then use
+   rule('yourId') where the engine should behave differently.
+   type: 'bool' | 'number' | 'select'
+   ===================================================================== */
+const VARIANTS = [
+  // --- Core ---
+  { id: 'target', group: 'Core', type: 'number', def: 21, min: 5, max: 200,
+    name: 'Bust threshold', desc: 'Totals above this are bust (Rules.txt: 21).' },
+  { id: 'gameMode', group: 'Core', type: 'select', def: 'first_to',
+    options: [['first_to', 'First to N wins'], ['rounds', 'Fixed number of scoring rounds'], ['lives', 'Lives (lose one per lost round)']],
+    name: 'How the game ends', desc: 'First to N wins is the default (N = 4 is best of 7).' },
+  { id: 'gameLength', group: 'Core', type: 'number', def: 4, min: 1, max: 99,
+    name: 'N (wins needed / rounds / lives)', desc: 'Wins needed (4 = best of 7), rounds played, or starting lives, depending on the mode above.' },
+  { id: 'roundLimit', group: 'Core', type: 'number', def: 0, min: 0, max: 999,
+    name: 'Round limit (First to N only)', desc: '0 = no limit (default): only wins matter. Otherwise, after this many rounds the most wins takes the game (a tie is a draw). Pushes and all-bust rounds do not count. Needed for "can\'t catch the leader".' },
+  { id: 'contention', group: 'Core', type: 'select', def: 'off',
+    options: [['off', 'Off (nobody is knocked out early)'], ['math', "Can't catch the leader in the rounds left"]],
+    name: 'Out of contention', desc: 'When a player (or team) is knocked out of the game before it ends. In Lives mode, 0 lives is always out.' },
+  { id: 'teams', group: 'Core', type: 'bool', def: false,
+    name: 'Teams', desc: 'Pick a team for each player. If any one of a team wins a round, the team earns the token and they win as a team.' },
+  { id: 'tieDie', group: 'Core', type: 'select', def: '20', options: [['20', 'd20'], ['100', 'd100']],
+    name: 'Turn-order tie-break die', desc: 'Step 2 ties: each tied player rolls this, lowest goes first.' },
+  { id: 'refillEachRound', group: 'Core', type: 'bool', def: false,
+    name: 'Refill extra dice every round', desc: 'Each player gets their starting extra dice back at the start of every round.' },
+
+  // --- Step 1: opening roll ---
+  { id: 'rerollExtremes', group: 'Step 1 · Opening roll', type: 'bool', def: true,
+    name: 'All-1s or all-max re-rolls', desc: '{1,1} or {20,6}: re-roll all permanent dice.' },
+  { id: 'bonusCombo', group: 'Step 1 · Opening roll', type: 'bool', def: true,
+    name: 'Max + 1 bonus', desc: '{20,1}: take a die from the discard pile, or gain the doubles die (one use, goes in your extra dice).' },
+  { id: 'doublesDie', group: 'Step 1 · Opening roll', type: 'bool', def: true,
+    name: 'Doubles die', desc: 'Doubles on the permanent dice: you may roll the doubles die and add it.' },
+  { id: 'doublesFaces', group: 'Step 1 · Opening roll', type: 'text', def: '1,2,4,8,16,32',
+    name: 'Doubles die faces', desc: 'The doubles die is a d6 with these faces (comma separated). Anyone who rolls doubles may borrow it for that turn; the result is added to your total.' },
+  { id: 'overReroll', group: 'Step 1 · Opening roll', type: 'select', def: 'once',
+    options: [['once', 'Re-roll one die, once'], ['repeat', 'Keep re-rolling until safe'], ['off', 'Off (just bust)']],
+    name: 'Opening total over threshold', desc: 'Choose a permanent die to re-roll.' },
+
+  // --- Rounds ---
+  { id: 'stickFinal', group: 'Steps 2-4 · Rounds', type: 'bool', def: true,
+    name: 'Sticking is final', desc: 'Once you stick you stop for the round. Off: sticking only skips this pass.' },
+  { id: 'openChoices', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
+    name: 'Show chosen dice', desc: 'Off (Rules.txt): the chosen die stays hidden until everyone rolls.' },
+  { id: 'allBustClosest', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
+    name: 'All bust: lowest total wins', desc: 'If every player busts, the lowest bust total wins the point instead of nobody.' },
+  { id: 'winnerKeeps', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
+    name: 'Winner keeps their dice', desc: 'The round winner gets their spent extra dice back instead of discarding them.' },
+  { id: 'winnerSalvage', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
+    name: 'Winner salvages a die', desc: 'The round winner may take one die from the discard pile.' },
+  { id: 'exactBonus', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
+    name: 'Exact hit bonus', desc: 'Winning with exactly the threshold (21) scores 2 wins.' },
+
+  // --- Negative dice ---
+  { id: 'negative', group: 'Negative dice', type: 'bool', def: true,
+    name: 'Allow negative dice', desc: 'Players with negative charges (set per player) may roll a chosen die as a negative number.' },
+  { id: 'negPerRound', group: 'Negative dice', type: 'bool', def: false,
+    name: 'Charges refresh each round', desc: 'Off: charges are per game.' },
+  { id: 'negOverTarget', group: 'Negative dice', type: 'bool', def: true,
+    name: 'Over the threshold is not bust yet', desc: 'A player over the threshold with a charge left keeps playing. They may roll negative or positive.' },
+];
+
+const TEAMS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const DIE_OPTIONS = [2, 3, 4, 6, 8, 10, 12, 20, 100];
+const COLORS = ['#c9a0ff', '#ffb347', '#6fd3ff', '#8ee67a', '#ff7a9c', '#f2e06b'];
+const MAX_PLAYERS = 6, MIN_PLAYERS = 2;
+const STORE_CFG = 'sevenSecrets.cfg.v1', STORE_GAME = 'sevenSecrets.game.v1', STORE_PRESETS = 'sevenSecrets.presets.v1';
+const DEFAULT_PRESET = 'Default';
+
+const RULES_TXT = `Each player starts with
+Permanent dice: d20, d6
+Extra dice: d2, d4, d6, d8, d10, d12, d20
+
+1. Roll permanent dice
+ - if {1,1} or {20,6}, re-roll both
+ - if {20,1}, choose a die from the discard pile, or gain the doubles die
+ - if doubles ({1,1}, {2,2}, etc.) optionally roll the doubles die
+ - if total is over 21, choose a die to re-roll
+
+2. [Skipped for each player who has a total 21 or more, or has no remaining dice.]
+From lowest score to highest score, choose whether you want to roll again and which die you will roll. The chosen die stays hidden, but your choice to roll is known.
+ - in the case of a tie-break, each roll a d100/d20 - lowest goes first.
+
+3. [Skipped if everyone skipped or decided to stick in Step 2]
+All players who chose a die roll at the same time. This is added to the total. Go to Step 2
+
+4. Calculate the outcome of this round:
+ - if anyone's total is over 21, they've gone bust and cannot win this round. Discard their expended extra dice.
+ - out of the remaining players, the one with the highest total wins the point. All extra dice rolled this round are added to the discard pile.
+ - if multiple players have the same highest score, each of them gets all of the extra dice they discarded this round back (push). All other players' expended extra dice are still discarded.
+ - if anyone is out of contention of winning or drawing the game, they are out of the game.`;
+
+/* ===================================================================== CONFIG */
+function defaultRules() { const r = {}; VARIANTS.forEach(v => r[v.id] = v.def); return r; }
+function defaultPlayer(name, team) { return { name, perm: [20, 6], extra: [2, 4, 6, 8, 10, 12, 20], neg: 0, team: team || 'A' }; }
+function defaultCfg() { return { v: 3, preset: DEFAULT_PRESET, rules: defaultRules(), players: [defaultPlayer('Death', 'A'), defaultPlayer('Cat', 'B')] }; }
+function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+
+let CFG = load(STORE_CFG) || defaultCfg();
+CFG.rules = Object.assign(defaultRules(), CFG.rules || {}); // pick up newly added variants
+CFG.players.forEach((p, i) => { if (!p.team) p.team = TEAMS[i % TEAMS.length]; });
+let S = load(STORE_GAME);   // game state (null = on setup screen)
+if (S && S.counted === undefined) S = null; // saved game from an older version
+if ((CFG.v || 1) < 2) { CFG.rules.contention = 'off'; CFG.v = 2; } // v2: contention default changed to off
+if (CFG.v < 3) { CFG.rules.roundLimit = 0; CFG.v = 3; }             // v3: no round limit by default
+if (!CFG.preset) CFG.preset = DEFAULT_PRESET;
+
+/* ---- Presets: named setups (players + rules). "Default" is built in and can't be overwritten. ---- */
+let PRESETS = load(STORE_PRESETS) || {};
+const presetNames = () => [DEFAULT_PRESET, ...Object.keys(PRESETS).filter(n => n !== DEFAULT_PRESET).sort()];
+const cfgBody = c => JSON.stringify({ rules: c.rules, players: c.players });
+function presetCfg(name) {
+  if (name === DEFAULT_PRESET || !PRESETS[name]) return defaultCfg();
+  const c = JSON.parse(JSON.stringify(PRESETS[name]));
+  c.rules = Object.assign(defaultRules(), c.rules || {});
+  (c.players || []).forEach((p, i) => { if (!p.team) p.team = TEAMS[i % TEAMS.length]; });
+  return { v: 3, preset: name, rules: c.rules, players: c.players };
+}
+const presetModified = () => cfgBody(CFG) !== cfgBody(presetCfg(CFG.preset));
+function savePreset(name) {
+  name = (name || '').trim();
+  if (!name) return 'Type a name for the preset first.';
+  if (name === DEFAULT_PRESET) return 'The Default preset can\'t be overwritten. Pick another name.';
+  PRESETS[name] = JSON.parse(cfgBody(CFG));
+  CFG.preset = name; save(STORE_PRESETS, PRESETS);
+  return '';
+}
+function exportPresets() {
+  const blob = new Blob([JSON.stringify(PRESETS, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'SevenSecrets_presets.json'; a.click();
+}
+function importPresets(file) {
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const data = JSON.parse(fr.result);
+      Object.keys(data).forEach(k => { if (k !== DEFAULT_PRESET && data[k] && Array.isArray(data[k].players)) PRESETS[k] = data[k]; });
+      save(STORE_PRESETS, PRESETS); render(); alertBox('Presets imported.', true);
+    } catch (e) { alertBox('That file is not a presets file.'); }
+  };
+  fr.readAsText(file);
+}
+let HIST = [];              // undo stack (JSON snapshots of S)
+const UI = { neg: false };  // transient UI state
+
+/* ===================================================================== ENGINE */
+const rnd = sides => 1 + Math.floor(Math.random() * sides);
+const rule = id => S.rules[id];
+const sum = a => a.reduce((x, y) => x + y, 0);
+function log(text, cls) { S.log.push({ text, cls: cls || '' }); }
+function mkDie(sides, kind) { return { id: S.nextId++, sides: +sides, kind: kind || 'normal' }; }
+function dieLabel(d) { return d.kind === 'doubles' ? 'doubles die' : `d${d.sides}`; }
+function doublesFaces() {
+  const f = String(rule('doublesFaces')).split(/[,\s]+/).map(Number).filter(n => Number.isFinite(n) && n !== 0);
+  return f.length ? f : [1, 2, 4, 8, 16, 32];
+}
+const rollDoubles = () => { const f = doublesFaces(); return f[rnd(f.length) - 1]; };
+function rollDie(d) { return d.kind === 'doubles' ? rollDoubles() : rnd(d.sides); }
+// Teams: with teams off, every player is their own team.
+const teamKey = p => rule('teams') ? 'T' + p.team : 'P' + S.players.indexOf(p);
+const teamName = k => {
+  const m = S.players.filter(p => teamKey(p) === k);
+  return k[0] === 'T' ? `Team ${k.slice(1)} (${m.map(p => p.name).join(', ')})` : m[0].name;
+};
+const teamKeys = () => [...new Set(S.players.map(teamKey))];
+const liveTeams = () => teamKeys().filter(k => S.players.some(p => teamKey(p) === k && !p.out));
+const tokens = k => S.tokens[k] || 0;
+function award(p, n) { p.points += n; S.tokens[teamKey(p)] = tokens(teamKey(p)) + n; }
+function total(p) {
+  if (!p.r) return 0;
+  return sum(p.r.perm) + sum(p.r.dbl) + sum(p.r.extra.map(e => e.neg ? -e.value : e.value));
+}
+const active = () => S.players.filter(p => !p.out);
+const T = () => +rule('target');
+
+function newGame() {
+  const rules = Object.assign({}, CFG.rules);
+  S = { rules, round: 0, phase: 'opening', players: [], discard: [], nextId: 1, prompt: null, tokens: {}, counted: 0,
+        openQ: [], openingRolled: false, order: [], turn: 0, log: [], summary: null, result: null };
+  S.players = CFG.players.map((c, i) => ({
+    name: (c.name || '').trim() || `Player ${i + 1}`, color: COLORS[i % COLORS.length], team: c.team || 'A',
+    permSides: c.perm.slice(), startExtra: c.extra.slice(), negStart: +c.neg || 0, negLeft: +c.neg || 0,
+    pool: [], points: 0, lives: rules.gameMode === 'lives' ? +rules.gameLength : 0, out: false, r: null,
+  }));
+  S.players.forEach(p => p.pool = p.startExtra.map(s => mkDie(s)));
+  HIST = [];
+  log('New game: ' + teamKeys().map(teamName).join(' vs '), 'round');
+  startRound();
+}
+
+function startRound() {
+  S.round++; S.prompt = null; S.summary = null; S.openingRolled = false; S.order = []; S.turn = 0;
+  S.players.forEach(p => {
+    p.r = { perm: [], dbl: [], extra: [], spent: [], stuck: false, choice: null, overRerolls: 0 };
+    if (rule('negPerRound')) p.negLeft = p.negStart;
+    if (rule('refillEachRound') && !p.out) p.pool = p.startExtra.map(s => mkDie(s));
+  });
+  S.phase = 'opening';
+  log(`Round ${S.round}`, 'round');
+}
+
+// ---- Step 1 ----
+function fmtPerm(p) { return p.permSides.map((s, i) => `d${s}:${p.r.perm[i]}`).join(' '); }
+const allMin = p => p.r.perm.length >= 2 && p.r.perm.every(v => v === 1);
+const allMax = p => p.r.perm.length >= 2 && p.r.perm.every((v, i) => v === p.permSides[i]);
+function isBonusCombo(p) { // the biggest permanent die shows its max, every other die shows 1  ({20,1})
+  if (p.r.perm.length < 2) return false;
+  const big = Math.max(...p.permSides);
+  return p.r.perm.some((v, i) => p.permSides[i] === big && v === big &&
+    p.r.perm.every((w, j) => j === i || w === 1));
+}
+const isDoubles = p => new Set(p.r.perm).size < p.r.perm.length;
+
+function rollOpening() {
+  active().forEach(p => { p.r.perm = p.permSides.map(rnd); log(`${p.name} rolls ${fmtPerm(p)} = ${total(p)}`); });
+  S.openingRolled = true;
+  S.openQ = S.players.map((p, i) => ({ pi: i, stage: 'special' })).filter(it => !S.players[it.pi].out);
+  runOpening();
+}
+
+function runOpening() {
+  while (S.openQ.length) {
+    const it = S.openQ[0], p = S.players[it.pi];
+    if (it.stage === 'special') {
+      let guard = 0;
+      while (rule('rerollExtremes') && (allMin(p) || allMax(p)) && guard++ < 100) {
+        const why = allMin(p) ? 'all 1s' : 'all max';
+        p.r.perm = p.permSides.map(rnd);
+        log(`${p.name} rolled ${why}, re-rolls: ${fmtPerm(p)} = ${total(p)}`);
+      }
+      it.stage = 'bonus'; continue;
+    }
+    if (it.stage === 'bonus') {
+      it.stage = 'doubles';
+      if (rule('bonusCombo') && isBonusCombo(p)) { S.prompt = { type: 'bonus', pi: it.pi }; return; }
+      continue;
+    }
+    if (it.stage === 'doubles') {
+      it.stage = 'over';
+      if (rule('doublesDie') && isDoubles(p)) { S.prompt = { type: 'doubles', pi: it.pi }; return; }
+      continue;
+    }
+    if (it.stage === 'over') {
+      const mode = rule('overReroll');
+      const allowed = mode === 'repeat' ? 999 : mode === 'once' ? 1 : 0;
+      if (total(p) > T() && p.r.overRerolls < allowed) { S.prompt = { type: 'over', pi: it.pi }; return; }
+      S.openQ.shift(); continue;
+    }
+  }
+  S.prompt = null;
+  startPass();
+}
+
+// ---- Prompts (choices a player must make) ----
+function answer(arg) {
+  const pr = S.prompt, p = S.players[pr.pi];
+  if (pr.type === 'bonus') {
+    if (arg === 'dd') { p.pool.push(mkDie(6, 'doubles')); log(`${p.name} gains the doubles die.`); }
+    else if (arg !== 'skip') { const d = takeFromDiscard(+arg); p.pool.push(d); log(`${p.name} takes ${dieLabel(d)} from the discard pile.`); }
+    else log(`${p.name} skips the bonus.`);
+  } else if (pr.type === 'doubles') {
+    if (arg === 'yes') { const v = rollDoubles(); p.r.dbl.push(v); log(`${p.name} rolls the doubles die: +${v} = ${total(p)}`); }
+    else log(`${p.name} declines the doubles die.`);
+  } else if (pr.type === 'over') {
+    const i = +arg, old = p.r.perm[i];
+    p.r.perm[i] = rnd(p.permSides[i]); p.r.overRerolls++;
+    log(`${p.name} is over ${T()}, re-rolls d${p.permSides[i]} (${old} → ${p.r.perm[i]}) = ${total(p)}`);
+  } else if (pr.type === 'salvage') {
+    if (arg !== 'skip') { const d = takeFromDiscard(+arg); p.pool.push(d); log(`${p.name} salvages ${dieLabel(d)} from the discard pile.`); }
+    S.prompt = null; finishRound(); return;
+  }
+  S.prompt = null;
+  runOpening();
+}
+function takeFromDiscard(id) { const k = S.discard.findIndex(d => d.id === id); return S.discard.splice(k, 1)[0]; }
+
+// ---- Step 2 ----
+function canAct(p) {
+  if (p.out || p.r.stuck || !p.pool.length) return false;
+  const t = total(p);
+  if (t < T()) return true;
+  return t > T() && rule('negative') && rule('negOverTarget') && p.negLeft > 0;
+}
+function startPass() {
+  S.players.forEach(p => p.r.choice = null);
+  const el = S.players.map((p, i) => i).filter(i => canAct(S.players[i]));
+  if (!el.length) return endRound();
+  const byTotal = {};
+  el.forEach(i => (byTotal[total(S.players[i])] = byTotal[total(S.players[i])] || []).push(i));
+  S.order = [];
+  Object.keys(byTotal).map(Number).sort((a, b) => a - b).forEach(t => {
+    const g = byTotal[t];
+    S.order.push(...(g.length > 1 ? tieBreak(g) : g));
+  });
+  S.turn = 0; S.phase = 'choose'; UI.neg = false;
+}
+function tieBreak(idxs) {
+  const die = +rule('tieDie');
+  for (let guard = 0; guard < 100; guard++) {
+    const rolls = idxs.map(i => ({ i, v: rnd(die) }));
+    log('Tie-break (d' + die + '): ' + rolls.map(r => `${S.players[r.i].name} ${r.v}`).join(', '));
+    if (new Set(rolls.map(r => r.v)).size === rolls.length) return rolls.sort((a, b) => a.v - b.v).map(r => r.i);
+  }
+  return idxs;
+}
+function currentChooser() { return S.phase === 'choose' ? S.players[S.order[S.turn]] : null; }
+function chooseDie(dieId, neg) {
+  const p = currentChooser();
+  if (neg && !(rule('negative') && p.negLeft > 0)) neg = false;
+  p.r.choice = { dieId, neg: !!neg };
+  const d = p.pool.find(x => x.id === dieId);
+  log(rule('openChoices') ? `${p.name} will roll ${neg ? 'negative ' : ''}${dieLabel(d)}.` : `${p.name} will roll a hidden die.`);
+  nextTurn();
+}
+function stick() {
+  const p = currentChooser();
+  p.r.choice = 'stick';
+  if (rule('stickFinal')) p.r.stuck = true;
+  log(`${p.name} sticks on ${total(p)}.`);
+  nextTurn();
+}
+function nextTurn() {
+  S.turn++; UI.neg = false;
+  if (S.turn < S.order.length) return;
+  const anyRoll = S.order.some(i => { const c = S.players[i].r.choice; return c && c !== 'stick'; });
+  if (anyRoll) S.phase = 'reveal'; else endRound();
+}
+
+// ---- Step 3 ----
+function revealRolls() {
+  S.order.forEach(i => {
+    const p = S.players[i], c = p.r.choice;
+    if (!c || c === 'stick') return;
+    const k = p.pool.findIndex(d => d.id === c.dieId);
+    const d = p.pool.splice(k, 1)[0];
+    const v = rollDie(d);
+    p.r.extra.push({ die: d, value: v, neg: c.neg });
+    p.r.spent.push(d);
+    if (c.neg) p.negLeft--;
+    log(`${p.name} rolls ${c.neg ? 'negative ' : ''}${dieLabel(d)}: ${c.neg ? '−' : '+'}${v} = ${total(p)}`);
+  });
+  startPass();
+}
+
+// ---- Step 4 ----
+function endRound() {
+  S.phase = 'roundEnd';
+  const act = active(), tgt = T();
+  const ok = act.filter(p => total(p) <= tgt);
+  let winners = [];
+  if (ok.length) { const m = Math.max(...ok.map(total)); winners = ok.filter(p => total(p) === m); }
+  else if (rule('allBustClosest') && act.length) { const m = Math.min(...act.map(total)); winners = act.filter(p => total(p) === m); }
+  act.filter(p => total(p) > tgt).forEach(p => log(`${p.name} is bust (${total(p)}).`, 'bad'));
+
+  let text;
+  if (winners.length === 1) {
+    const w = winners[0];
+    const pts = rule('exactBonus') && total(w) === tgt ? 2 : 1;
+    award(w, pts); S.counted++;
+    text = `${w.name} wins the round with ${total(w)} (+${pts} win${pts > 1 ? 's' : ''}${rule('teams') ? ' for Team ' + w.team : ''}).`;
+  } else if (winners.length > 1) {
+    text = `Push between ${winners.map(p => p.name).join(' & ')} on ${total(winners[0])}. No win is scored; they take back the dice they used this round.`;
+  } else text = 'Everyone is bust. Nobody wins the round.';
+  const winTeams = new Set(winners.length === 1 ? winners.map(teamKey) : []);
+  log(text, 'result');
+
+  act.forEach(p => {
+    const back = (winners.length > 1 && winners.includes(p)) || (winners.length === 1 && winners[0] === p && rule('winnerKeeps'));
+    if (back) p.pool.push(...p.r.spent); else S.discard.push(...p.r.spent);
+    if (rule('gameMode') === 'lives' && !winners.includes(p) && !winTeams.has(teamKey(p))) { p.lives--; log(`${p.name} loses a life (${p.lives} left).`, 'bad'); }
+  });
+  S.summary = { text, winners: winners.map(p => S.players.indexOf(p)) };
+
+  if (winners.length === 1 && rule('winnerSalvage') && S.discard.length) {
+    S.prompt = { type: 'salvage', pi: S.players.indexOf(winners[0]) };
+    return;
+  }
+  finishRound();
+}
+
+function finishRound() {
+  const mode = rule('gameMode'), N = +rule('gameLength'), act = active();
+  const limit = mode === 'rounds' ? N : mode === 'first_to' ? +rule('roundLimit') : 0;
+  const con = rule('contention');
+  // Lives: 0 lives is always out
+  if (mode === 'lives') {
+    const dying = act.filter(p => p.lives <= 0);
+    if (dying.length === act.length && act.length > 0) return gameOver(liveTeams(), 'Everyone ran out of lives at once.');
+    dying.forEach(p => { p.out = true; log(`${p.name} is out of lives and out of the game.`, 'bad'); });
+  }
+  // Out of contention (by team; with teams off each player is a team)
+  if (mode !== 'lives' || limit > 0) {
+    const live = liveTeams();
+    const lead = Math.max(...live.map(tokens));
+    const knock = (k, why) => S.players.filter(p => teamKey(p) === k && !p.out).forEach(p => { p.out = true; log(`${p.name} is out of contention (${why}).`, 'bad'); });
+    if (con === 'math' && limit > 0 && mode !== 'lives') {
+      const maxPer = rule('exactBonus') ? 2 : 1, left = Math.max(0, limit - S.counted);
+      live.forEach(k => { if (tokens(k) + left * maxPer < lead) knock(k, "can't catch the leader"); });
+    }
+  }
+  // Game over?
+  const left = liveTeams();
+  if (left.length <= 1) return gameOver(left, left.length ? 'Everyone else is out of the game.' : '');
+  const top = Math.max(...left.map(tokens));
+  if (mode === 'first_to' && top >= N) return gameOver(left.filter(k => tokens(k) === top), `Reached ${N} wins.`);
+  if (limit > 0 && S.counted >= limit) {
+    return gameOver(left.filter(k => tokens(k) === top), `${limit} scoring rounds played.`);
+  }
+  S.phase = 'roundEnd';
+}
+function gameOver(teamWinners, why) {
+  S.phase = 'gameOver';
+  const names = teamWinners.map(teamName);
+  S.result = (names.length === 1 ? `${names[0]} win${rule('teams') ? '' : 's'} the game! ${why}`
+           : names.length ? `Draw between ${names.join(' & ')}. ${why}` : `No winner. ${why}`).trim();
+  log(S.result, 'result');
+}
+
+/* ===================================================================== ACTIONS */
+function act(fn) {
+  if (S) HIST.push(JSON.stringify(S));
+  if (HIST.length > 300) HIST.shift();
+  fn();
+  persist(); render();
+}
+function persist() { save(STORE_CFG, CFG); save(STORE_GAME, S); }
+
+const ACTIONS = {
+  // setup
+  addPlayer: () => { const n = CFG.players.length; if (n < MAX_PLAYERS) CFG.players.push(defaultPlayer(`Player ${n + 1}`, TEAMS[n % TEAMS.length])); },
+  dupPlayer: e => { if (CFG.players.length < MAX_PLAYERS) { const c = JSON.parse(JSON.stringify(CFG.players[+e.pi])); c.name += ' copy'; CFG.players.splice(+e.pi + 1, 0, c); } },
+  rmPlayer: e => { if (CFG.players.length > MIN_PLAYERS) CFG.players.splice(+e.pi, 1); },
+  rmPerm: e => { const p = CFG.players[+e.pi]; if (p.perm.length > 1) p.perm.splice(+e.k, 1); },
+  rmExtra: e => CFG.players[+e.pi].extra.splice(+e.k, 1),
+  resetRules: () => { CFG.rules = defaultRules(); },
+  resetAll: () => { CFG = defaultCfg(); },
+  savePreset: () => { const el = document.getElementById('presetName'); const err = savePreset(el ? el.value : ''); alertBox(err || `Saved preset "${CFG.preset}".`, !err); },
+  delPreset: () => { if (CFG.preset !== DEFAULT_PRESET && confirm(`Delete preset "${CFG.preset}"?`)) { delete PRESETS[CFG.preset]; save(STORE_PRESETS, PRESETS); CFG = defaultCfg(); } },
+  revertPreset: () => { CFG = presetCfg(CFG.preset); },
+  exportPresets: () => exportPresets(),
+  importPresets: () => document.getElementById('presetFile').click(),
+  start: () => newGame(),
+  // game
+  rollOpening: () => rollOpening(),
+  answer: e => answer(e.arg),
+  choose: e => chooseDie(+e.die, UI.neg),
+  stick: () => stick(),
+  reveal: () => revealRolls(),
+  nextRound: () => startRound(),
+  rematch: () => newGame(),
+  toSetup: () => { S = null; HIST = []; },
+  undo: () => {},
+  adj: e => { const p = S.players[+e.pi]; if (S.rules.gameMode === 'lives') p.lives += +e.d; else award(p, +e.d); log(`Manual fix: ${p.name} ${+e.d > 0 ? '+1' : '−1'} ${S.rules.gameMode === 'lives' ? 'life' : 'win'}.`); },
+  toggleOut: e => { const p = S.players[+e.pi]; p.out = !p.out; log(`Manual fix: ${p.name} ${p.out ? 'removed from' : 'returned to'} the game.`); },
+};
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-a]');
+  if (!b || b.disabled) return;
+  const a = b.dataset.a;
+  if (a === 'undo') { if (HIST.length) { S = JSON.parse(HIST.pop()); UI.neg = false; persist(); render(); } return; }
+  if (a === 'negToggle') { UI.neg = b.checked; return; }
+  const setupOnly = ['addPlayer', 'dupPlayer', 'rmPlayer', 'rmPerm', 'rmExtra', 'resetRules', 'resetAll', 'delPreset', 'revertPreset', 'exportPresets', 'importPresets'];
+  if (setupOnly.includes(a)) { ACTIONS[a](b.dataset); persist(); render(); return; }
+  if (a === 'savePreset') { ACTIONS.savePreset(); persist(); render(); return; }
+  if (a === 'start') { const err = validate(); if (err) { alertBox(err); return; } }
+  act(() => ACTIONS[a](b.dataset));
+});
+document.addEventListener('change', ev => {
+  const el = ev.target, d = el.dataset;
+  if (el.id === 'presetSelect') { CFG = presetCfg(el.value); persist(); render(); return; }
+  if (el.id === 'presetFile') { if (el.files[0]) importPresets(el.files[0]); return; }
+  if (d.rule) {
+    const v = VARIANTS.find(x => x.id === d.rule);
+    CFG.rules[v.id] = v.type === 'bool' ? el.checked : v.type === 'number' ? +el.value : el.value;
+    if (v.type === 'text' && !el.value.trim()) CFG.rules[v.id] = v.def;
+    persist(); render(); return;
+  }
+  if (d.pf) {
+    const p = CFG.players[+d.pi];
+    if (d.pf === 'name') p.name = el.value;
+    if (d.pf === 'neg') p.neg = Math.max(0, +el.value || 0);
+    if (d.pf === 'team') p.team = el.value;
+    if (d.pf === 'addPerm' || d.pf === 'addExtra') {
+      let s = el.value;
+      if (s === 'custom') s = prompt('Number of sides?', '30');
+      s = parseInt(s, 10);
+      if (s >= 2) (d.pf === 'addPerm' ? p.perm : p.extra).push(s);
+      if (d.pf === 'addExtra') p.extra.sort((a, b) => a - b);
+      render();
+    }
+    persist();
+  }
+});
+function validate() {
+  for (const p of CFG.players) if (!p.perm.length) return `${p.name} needs at least one permanent die.`;
+  if (CFG.rules.teams && new Set(CFG.players.map(p => p.team)).size < 2) return 'With teams on, you need at least two different teams.';
+  return '';
+}
+function alertBox(msg, ok) { UI.msg = { text: msg, ok }; const el = document.getElementById('msg'); if (el) { el.textContent = msg; el.style.color = ok ? 'var(--good)' : 'var(--bad)'; } }
+
+/* ===================================================================== RENDER */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function render() { document.getElementById('app').innerHTML = S ? renderGame() : renderSetup(); UI.msg = null; }
+
+function renderSetup() {
+  const groups = [...new Set(VARIANTS.map(v => v.group))];
+  const rulesHtml = groups.map(g => `<h3>${esc(g)}</h3>` + VARIANTS.filter(v => v.group === g).map(v => {
+    const val = CFG.rules[v.id];
+    let ctl;
+    if (v.type === 'bool') ctl = `<input type="checkbox" data-rule="${v.id}" ${val ? 'checked' : ''}>`;
+    else if (v.type === 'text') ctl = `<input data-rule="${v.id}" value="${esc(val)}" style="width:120px">`;
+    else if (v.type === 'number') ctl = `<input type="number" data-rule="${v.id}" value="${val}" min="${v.min}" max="${v.max}">`;
+    else ctl = `<select data-rule="${v.id}">${v.options.map(o => `<option value="${o[0]}" ${String(val) === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+    return `<div class="rule"><div>${ctl}</div><div><b>${esc(v.name)}</b></div><div class="desc">${esc(v.desc)}</div></div>`;
+  }).join('')).join('');
+
+  const dieSelect = (pi, pf) => `<select data-pi="${pi}" data-pf="${pf}"><option value="">+ add</option>${DIE_OPTIONS.map(s => `<option value="${s}">d${s}</option>`).join('')}<option value="custom">custom…</option></select>`;
+  const n = CFG.players.length;
+  const players = CFG.players.map((p, i) => `
+    <div class="pcard">
+      <div class="pname"><span class="dot" style="background:${COLORS[i % COLORS.length]}"></span>
+        <input data-pi="${i}" data-pf="name" value="${esc(p.name)}" style="flex:1"></div>
+      <div class="field"><label>Permanent dice</label>
+        <div class="chips">${p.perm.map((s, k) => `<span class="chip">d${s}<button data-a="rmPerm" data-pi="${i}" data-k="${k}" title="remove">×</button></span>`).join('')}${dieSelect(i, 'addPerm')}</div></div>
+      <div class="field"><label>Extra dice</label>
+        <div class="chips">${p.extra.map((s, k) => `<span class="chip">d${s}<button data-a="rmExtra" data-pi="${i}" data-k="${k}" title="remove">×</button></span>`).join('')}${dieSelect(i, 'addExtra')}</div></div>
+      ${CFG.rules.teams ? `<div class="field"><label>Team</label><select data-pi="${i}" data-pf="team">${TEAMS.map(t => `<option value="${t}" ${p.team === t ? 'selected' : ''}>Team ${t}</option>`).join('')}</select></div>` : ''}
+      <div class="field"><label>Negative charges</label><input type="number" min="0" max="99" data-pi="${i}" data-pf="neg" value="${p.neg}">
+        <span class="muted small">${CFG.rules.negative ? 'times this player may roll a die as negative' : '(negative dice are off)'}</span></div>
+      <div class="row" style="display:flex;gap:6px;margin-top:6px">
+        <button class="small" data-a="dupPlayer" data-pi="${i}" ${n >= MAX_PLAYERS ? 'disabled' : ''}>Duplicate</button>
+        <button class="small danger" data-a="rmPlayer" data-pi="${i}" ${n <= MIN_PLAYERS ? 'disabled' : ''}>Remove</button>
+      </div>
+    </div>`).join('');
+
+  return `
+  <header><h1>☠ Seven Secrets · Playtest</h1><span class="muted">setup</span><span class="spacer"></span>
+    <button data-a="resetAll" class="small danger" title="Go back to the Default preset">Reset to Default</button>
+    <button data-a="start" class="primary">Start game</button></header>
+  <main>
+    <div class="panel" style="margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <b>Preset</b>
+      <select id="presetSelect">${presetNames().map(nm => `<option value="${esc(nm)}" ${nm === CFG.preset ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
+      ${presetModified() ? `<span class="badge">modified</span><button class="small" data-a="revertPreset">Revert</button>` : ''}
+      <button class="small danger" data-a="delPreset" ${CFG.preset === DEFAULT_PRESET ? 'disabled' : ''}>Delete</button>
+      <span class="spacer" style="flex:1"></span>
+      <input id="presetName" placeholder="Preset name" value="${CFG.preset === DEFAULT_PRESET ? '' : esc(CFG.preset)}" style="width:170px">
+      <button class="small" data-a="savePreset">Save as preset</button>
+      <button class="small" data-a="exportPresets" title="Download all your presets as a file">Export</button>
+      <button class="small" data-a="importPresets" title="Load presets from an exported file">Import</button>
+      <input type="file" id="presetFile" accept=".json,application/json" style="display:none">
+    </div>
+    <div id="msg" style="color:${UI.msg && UI.msg.ok ? 'var(--good)' : 'var(--bad)'};margin-bottom:6px">${UI.msg ? esc(UI.msg.text) : ''}</div>
+    <div class="setup-grid">
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+          <h2 style="margin:0">Players (${n}/${MAX_PLAYERS})</h2>
+          <button class="small" data-a="addPlayer" ${n >= MAX_PLAYERS ? 'disabled' : ''}>+ Add player</button>
+        </div>
+        <div class="players">${players}</div>
+        <div class="panel" style="margin-top:14px">
+          <details><summary>Rules.txt (base game)</summary><pre class="rules">${esc(RULES_TXT)}</pre></details>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="display:flex;align-items:center"><h2 style="flex:1;margin:0">Rule variations</h2>
+          <button class="small" data-a="resetRules">Defaults</button></div>
+        ${rulesHtml}
+      </div>
+    </div>
+  </main>`;
+}
+
+const PHASE_LABEL = {
+  opening: 'Step 1 · Roll permanent dice', choose: 'Step 2 · Choose to roll or stick',
+  reveal: 'Step 3 · Everyone rolls at once', roundEnd: 'Step 4 · Round result', gameOver: 'Game over',
+};
+
+function renderGame() {
+  const mode = rule('gameMode'), N = rule('gameLength');
+  let mainBtn = '';
+  if (S.phase === 'opening' && !S.openingRolled) mainBtn = `<button class="primary" data-a="rollOpening">Roll permanent dice</button>`;
+  if (S.phase === 'reveal') mainBtn = `<button class="primary" data-a="reveal">Roll chosen dice</button>`;
+  if (S.phase === 'roundEnd') mainBtn = `<button class="primary" data-a="nextRound" ${S.prompt ? 'disabled' : ''}>Next round</button>`;
+  if (S.phase === 'gameOver') mainBtn = `<button class="primary" data-a="rematch">Rematch (same setup)</button>`;
+  const chooser = currentChooser();
+  let phase = PHASE_LABEL[S.phase] || S.phase;
+  if (chooser) phase += ` · ${chooser.name}'s turn`;
+  if (S.prompt) phase += ` · ${S.players[S.prompt.pi].name} must decide`;
+  const lim = +rule('roundLimit');
+  const modeTxt = (mode === 'first_to' ? `First to ${N} wins` : mode === 'rounds' ? `${S.counted} of ${N} scoring rounds` : `${N} lives each`)
+    + (mode === 'first_to' && lim > 0 ? ` · ${S.counted} of ${lim} scoring rounds` : '');
+  const teamBar = rule('teams') ? `<div class="panel" style="margin-bottom:12px"><b>Team tokens:</b> ${teamKeys().map(k => `${esc(teamName(k))}: <b>${tokens(k)}</b>`).join(' · ')}</div>` : '';
+
+  const cards = S.players.map((p, i) => renderPlayer(p, i)).join('');
+  const banner = S.phase === 'gameOver' ? `<div class="panel" style="margin-bottom:12px;border-color:var(--good)"><h2>${esc(S.result)}</h2></div>`
+    : S.summary ? `<div class="panel summary" style="margin-bottom:12px"><b>Round ${S.round}:</b> ${esc(S.summary.text)}</div>` : '';
+
+  return `
+  <header><h1>☠ Seven Secrets</h1><span class="muted">Round ${S.round} · ${esc(modeTxt)} · bust over ${T()}</span>
+    <span class="phase">${esc(phase)}</span><span class="spacer"></span>
+    <button data-a="undo" ${HIST.length ? '' : 'disabled'}>↶ Undo</button>
+    <button data-a="toSetup">Setup</button>
+    ${mainBtn}</header>
+  <main><div class="layout">
+    <div>${banner}${teamBar}<div class="players">${cards}</div></div>
+    <div>
+      <div class="panel"><h2>Discard pile (${S.discard.length})</h2>
+        <div class="chips">${S.discard.length ? S.discard.map(d => `<span class="chip ${d.kind === 'doubles' ? 'dd' : ''}">${dieLabel(d)}</span>`).join('') : '<span class="muted small">empty</span>'}</div></div>
+      <div class="panel" style="margin-top:12px"><h2>Log</h2>
+        <div class="log">${S.log.slice().reverse().map(l => `<div class="${l.cls}">${esc(l.text)}</div>`).join('')}</div></div>
+      <div class="panel" style="margin-top:12px"><details><summary>Rules.txt</summary><pre class="rules">${esc(RULES_TXT)}</pre></details></div>
+    </div>
+  </div></main>`;
+}
+
+function renderPlayer(p, i) {
+  const t = total(p), tgt = T(), r = p.r;
+  const isTurn = currentChooser() === p, hasPrompt = S.prompt && S.prompt.pi === i;
+  const isWinner = S.summary && S.summary.winners.includes(i) && (S.phase === 'roundEnd' || S.phase === 'gameOver');
+  const cls = ['pcard', isTurn && 'turn', hasPrompt && 'prompt', p.out && 'out', isWinner && 'winner'].filter(Boolean).join(' ');
+
+  const badges = [];
+  if (p.out) badges.push('<span class="badge out">OUT</span>');
+  if (r.perm.length && t > tgt) badges.push(`<span class="badge bust">${canAct(p) && S.phase !== 'roundEnd' && S.phase !== 'gameOver' ? 'OVER (not bust yet)' : 'BUST'}</span>`);
+  if (r.perm.length && t === tgt) badges.push(`<span class="badge hit">${tgt}!</span>`);
+  if (r.stuck) badges.push('<span class="badge stuck">STUCK</span>');
+  if (isWinner) badges.push(`<span class="badge win">${S.summary.winners.length > 1 ? 'PUSH' : 'WINS ROUND'}</span>`);
+  if (S.phase === 'choose' && S.order.includes(i)) {
+    const pos = S.order.indexOf(i);
+    const c = r.choice;
+    badges.push(`<span class="badge">#${pos + 1} to choose${c === 'stick' ? ' · sticks' : c ? ' · rolling' : ''}</span>`);
+  }
+  if (S.phase === 'reveal' && r.choice && r.choice !== 'stick') badges.push('<span class="badge">rolling</span>');
+  if (rule('negative') && p.negStart > 0) badges.push(`<span class="badge">− charges: ${p.negLeft}</span>`);
+
+  const rolls = r.perm.length ? [
+    ...r.perm.map((v, k) => `<span class="die"><small>d${p.permSides[k]}</small>${v}</span>`),
+    ...r.dbl.map(v => `<span class="die dbl"><small>doubles</small>+${v}</span>`),
+    ...r.extra.map(e => `<span class="die ${e.neg ? 'neg' : 'extra'}"><small>${e.die.kind === 'doubles' ? 'DD ' : ''}d${e.die.sides}</small>${e.neg ? '−' : '+'}${e.value}</span>`),
+  ].join('') : '<span class="muted small">not rolled yet</span>';
+
+  let choiceInfo = '';
+  if ((S.phase === 'choose' || S.phase === 'reveal') && r.choice && r.choice !== 'stick') {
+    const d = p.pool.find(x => x.id === r.choice.dieId);
+    choiceInfo = `<div class="small muted" style="margin-top:4px">Chosen: ${rule('openChoices') ? `<b>${r.choice.neg ? 'negative ' : ''}${esc(dieLabel(d))}</b>` : `<span title="peek: ${r.choice.neg ? 'negative ' : ''}${esc(dieLabel(d))}">🎲 hidden (hover to peek)</span>`}</div>`;
+  }
+
+  const scoreTxt = rule('gameMode') === 'lives' ? `<b>${'♥'.repeat(Math.max(0, Math.min(p.lives, 12)))}${p.lives > 12 ? '+' : ''}</b><br>${p.lives} lives · ${p.points} wins` : `<b>${p.points}</b><br>wins`;
+
+  return `<div class="${cls}">
+    <div class="score">${scoreTxt}<br>
+      <button class="small" data-a="adj" data-pi="${i}" data-d="-1" title="manual fix">−</button><button class="small" data-a="adj" data-pi="${i}" data-d="1" title="manual fix">+</button></div>
+    <div class="pname"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${rule('teams') ? ` <span class="badge">Team ${esc(p.team)}</span>` : ''}</div>
+    <div class="badges">${badges.join('')}</div>
+    <div class="total ${t > tgt ? 'bust' : t === tgt ? 'hit' : ''}">${r.perm.length ? t : '–'}</div>
+    <div class="rolls">${rolls}</div>
+    ${choiceInfo}
+    <div class="small muted" style="margin-top:6px">Extra dice (${p.pool.length}):</div>
+    <div class="chips">${p.pool.length ? p.pool.map(d => `<span class="chip ${d.kind === 'doubles' ? 'dd' : ''}">${esc(dieLabel(d))}</span>`).join('') : '<span class="muted small">none left</span>'}</div>
+    ${isTurn ? renderTurn(p) : ''}
+    ${hasPrompt ? renderPrompt(p) : ''}
+    <div style="margin-top:8px;text-align:right"><button class="small" data-a="toggleOut" data-pi="${i}" title="manual fix">${p.out ? 'Return to game' : 'Remove from game'}</button></div>
+  </div>`;
+}
+
+function renderTurn(p) {
+  const over = total(p) > T();
+  const negOk = rule('negative') && p.negLeft > 0;
+  return `<div class="box ask"><b>Your turn.</b> ${over ? `You are over ${T()}. You aren't bust yet while you have a negative charge. ` : ''}Pick a die to roll (it stays hidden), or stick.
+    ${negOk ? `<div class="row"><label><input type="checkbox" data-a="negToggle" ${UI.neg ? 'checked' : ''} > Roll it as negative (${p.negLeft} left)</label></div>` : ''}
+    <div class="row">${p.pool.map(d => `<button class="chip ${d.kind === 'doubles' ? 'dd' : ''}" data-a="choose" data-die="${d.id}">${esc(dieLabel(d))}</button>`).join('')}</div>
+    <div class="row"><button data-a="stick">Stick on ${total(p)}</button></div></div>`;
+}
+
+function renderPrompt(p) {
+  const pr = S.prompt;
+  if (pr.type === 'bonus') return `<div class="box ask"><b>Max + 1!</b> Take a die from the discard pile, or gain the doubles die.
+    <div class="row">${S.discard.map(d => `<button class="chip" data-a="answer" data-arg="${d.id}">${esc(dieLabel(d))}</button>`).join('') || '<span class="muted small">discard pile is empty</span>'}</div>
+    <div class="row"><button data-a="answer" data-arg="dd">Gain doubles die (${esc(doublesFaces().join('/'))})</button><button data-a="answer" data-arg="skip">Skip</button></div></div>`;
+  if (pr.type === 'doubles') return `<div class="box ask"><b>Doubles!</b> Roll the doubles die (${esc(doublesFaces().join('/'))}) and add it?
+    <div class="row"><button data-a="answer" data-arg="yes">Roll it</button><button data-a="answer" data-arg="no">No thanks</button></div></div>`;
+  if (pr.type === 'over') return `<div class="box ask"><b>Over ${T()}!</b> Choose a permanent die to re-roll.
+    <div class="row">${p.permSides.map((s, k) => `<button data-a="answer" data-arg="${k}">d${s} (${p.r.perm[k]})</button>`).join('')}</div></div>`;
+  if (pr.type === 'salvage') return `<div class="box ask"><b>Winner's salvage:</b> take one die from the discard pile.
+    <div class="row">${S.discard.map(d => `<button class="chip" data-a="answer" data-arg="${d.id}">${esc(dieLabel(d))}</button>`).join('')}<button data-a="answer" data-arg="skip">Skip</button></div></div>`;
+  return '';
+}
+
+render();
+</script>
+</body>
+</html>
