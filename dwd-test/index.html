@@ -6,8 +6,8 @@
 <title>Seven Secrets · Playtest</title>
 <!--
   Seven Secrets playtest app (the dice game inside "Death With Dice").
+  Copyright (c) 2026 Luther Williamson. All rights reserved.
   Single self-contained file: open it in any browser, works offline.
-  Rules source: ../Rules.txt. Interpretations and how to add variants: ../Claude/
   To add a rule variant: add an entry to VARIANTS, then read it in the engine with rule('id').
 -->
 <style>
@@ -29,11 +29,23 @@
   button.primary { background: #5b3f8c; border-color: #7d5bb8; font-weight: 600; }
   button.danger { border-color: #7a3540; }
   button.small { padding: 2px 7px; font-size: 12px; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .mbox { background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; padding: 16px 18px; max-width: 420px; width: 90%; }
   input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
                   border-radius: 5px; padding: 4px 6px; font: inherit; }
   input[type=number] { width: 64px; }
   input[type=checkbox] { accent-color: var(--accent); }
-  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  header .hrow { display: flex; align-items: center; gap: 12px; min-height: 34px; }
+  header .hrow + .hrow { margin-top: 6px; }
+  header .fit { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  header .fixed { flex: none; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 18px 0 24px; }
+  .pcard { scroll-margin-top: 120px; scroll-margin-bottom: 16px; }
+  .face svg { width: 1.1em; height: 1.1em; vertical-align: -0.2em; }
+  .face svg.w { width: 1.8em; height: 0.9em; vertical-align: -0.05em; }
+  .cdrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 0; border-bottom: 1px solid #2a2532; }
+  .cdrow .nm { font-weight: 600; min-width: 90px; }
+  header { display: block;
            padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
            position: sticky; top: 0; z-index: 5; }
   header .phase { color: var(--warn); font-weight: 600; }
@@ -92,6 +104,10 @@
   @media (max-width: 950px) { .setup-grid { grid-template-columns: 1fr; } }
   .field { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
   .field label { min-width: 90px; color: var(--muted); font-size: 12px; }
+  .dgroup { margin-top: 14px; }
+  .dhead { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .dhead label { min-width: 110px; color: var(--muted); font-size: 12px; }
+  .dgroup .chips { min-height: 26px; }
   .summary { font-size: 13px; }
   .summary b { color: var(--good); }
   details summary { cursor: pointer; color: var(--muted); }
@@ -102,6 +118,20 @@
 <div id="app"></div>
 <script>
 'use strict';
+/*
+            .-------.                     ________
+           /   o   /|                    /\  20  /\
+          /_______/ |                   /  \    /  \
+          |       |o|                  / 8  \  /  2 \
+          |   o   | |                 /______\/______\
+          |       |o|                 \      /\      /
+          '-------'/                   \ 14 /  \ 12 /
+                                        \  /  6 \  /
+              d6                         \/______\/
+                                            d20
+     SEVEN SECRETS · playtest app
+     Code written by Luther Williamson, 2026.
+*/
 
 /* =====================================================================
    RULE VARIANTS REGISTRY
@@ -113,7 +143,7 @@
 const VARIANTS = [
   // --- Core ---
   { id: 'target', group: 'Core', type: 'number', def: 21, min: 5, max: 200,
-    name: 'Bust threshold', desc: 'Totals above this are bust (Rules.txt: 21).' },
+    name: 'Bust threshold', desc: 'Totals above this are bust (base game: 21).' },
   { id: 'gameMode', group: 'Core', type: 'select', def: 'first_to',
     options: [['first_to', 'First to N wins'], ['rounds', 'Fixed number of scoring rounds'], ['lives', 'Lives (lose one per lost round)']],
     name: 'How the game ends', desc: 'First to N wins is the default (N = 4 is best of 7).' },
@@ -135,22 +165,24 @@ const VARIANTS = [
   { id: 'rerollExtremes', group: 'Step 1 · Opening roll', type: 'bool', def: true,
     name: 'All-1s or all-max re-rolls', desc: '{1,1} or {20,6}: re-roll all permanent dice.' },
   { id: 'bonusCombo', group: 'Step 1 · Opening roll', type: 'bool', def: true,
-    name: 'Max + 1 bonus', desc: '{20,1}: take a die from the discard pile, or gain the doubles die (one use, goes in your extra dice).' },
+    name: 'Max + 1 bonus', desc: '{20,1}: take a die from the discard pile, or gain the doubles die as an extra die you can use any time.' },
   { id: 'doublesDie', group: 'Step 1 · Opening roll', type: 'bool', def: true,
     name: 'Doubles die', desc: 'Doubles on the permanent dice: you may roll the doubles die and add it.' },
   { id: 'doublesFaces', group: 'Step 1 · Opening roll', type: 'text', def: '1,2,4,8,16,32',
-    name: 'Doubles die faces', desc: 'The doubles die is a d6 with these faces (comma separated). Anyone who rolls doubles may borrow it for that turn; the result is added to your total.' },
+    name: 'Doubles die faces', desc: 'The doubles die is a d6 with these faces (comma separated; skull and wings allowed). Anyone who rolls doubles may borrow it for that turn; the result is added to your total.' },
+  { id: 'rerollAfterDoubles', group: 'Step 1 · Opening roll', type: 'bool', def: false,
+    name: 'Re-roll allowed after the doubles die', desc: 'Off: rolling the doubles die gives up your right to re-roll a permanent die if you go over the threshold.' },
   { id: 'overReroll', group: 'Step 1 · Opening roll', type: 'select', def: 'once',
     options: [['once', 'Re-roll one die, once'], ['repeat', 'Keep re-rolling until safe'], ['off', 'Off (just bust)']],
     name: 'Opening total over threshold', desc: 'Choose a permanent die to re-roll.' },
 
   // --- Rounds ---
+  { id: 'coinTrade', group: 'Steps 2-4 · Rounds', type: 'bool', def: true,
+    name: 'Trade a d2 (coin) for a discarded die', desc: 'On your turn you may spend a d2 from your extra dice to take any die from the discard pile. The d2 goes to the discard pile.' },
   { id: 'stickFinal', group: 'Steps 2-4 · Rounds', type: 'bool', def: true,
     name: 'Sticking is final', desc: 'Once you stick you stop for the round. Off: sticking only skips this pass.' },
   { id: 'openChoices', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
-    name: 'Show chosen dice', desc: 'Off (Rules.txt): the chosen die stays hidden until everyone rolls.' },
-  { id: 'allBustClosest', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
-    name: 'All bust: lowest total wins', desc: 'If every player busts, the lowest bust total wins the point instead of nobody.' },
+    name: 'Show chosen dice', desc: 'Off (base game): the chosen die stays hidden until everyone rolls.' },
   { id: 'winnerKeeps', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
     name: 'Winner keeps their dice', desc: 'The round winner gets their spent extra dice back instead of discarding them.' },
   { id: 'winnerSalvage', group: 'Steps 2-4 · Rounds', type: 'bool', def: false,
@@ -172,7 +204,33 @@ const DIE_OPTIONS = [2, 3, 4, 6, 8, 10, 12, 20, 100];
 const COLORS = ['#c9a0ff', '#ffb347', '#6fd3ff', '#8ee67a', '#ff7a9c', '#f2e06b'];
 const MAX_PLAYERS = 6, MIN_PLAYERS = 2;
 const STORE_CFG = 'sevenSecrets.cfg.v1', STORE_GAME = 'sevenSecrets.game.v1', STORE_PRESETS = 'sevenSecrets.presets.v1';
-const DEFAULT_PRESET = 'Default';
+const DEFAULT_PRESET = 'Cat';
+/* Built-in presets: can't be overwritten or deleted. Rules not listed use the defaults. */
+const BUILTIN_PRESETS = {
+  'Cat': { rules: {}, players: [
+      {"name": "Death", "perm": [20, 6], "extra": [2, 4, 6, 8, 10, 12, 20], "neg": 0, "team": "A"},
+      {"name": "Cat", "perm": [20, 6], "extra": [2, 4, 6, 8, 10, 12, 20], "neg": 0, "team": "B"},
+    ] },
+  "Pigeons (team)": { rules: {"target": 21, "gameMode": "first_to", "gameLength": 4, "roundLimit": 0, "contention": "off", "teams": true, "tieDie": "20", "refillEachRound": false, "rerollExtremes": true, "bonusCombo": true, "doublesDie": true, "doublesFaces": "1,2,4,8,16,32", "overReroll": "once", "stickFinal": true, "openChoices": false, "winnerKeeps": false, "winnerSalvage": false, "exactBonus": false, "negative": true, "negPerRound": false, "negOverTarget": true},
+    players: [
+      {"name": "Death", "perm": [20, 6], "extra": [2, 4, 6, 8, 10, 12, 20], "neg": 0, "team": "A"},
+      {"name": "Pigeon1", "perm": [6, 6], "extra": [12, 12, 12, 20, 20, 20], "neg": 0, "team": "B"},
+      {"name": "Pigeon2", "perm": [6, 6], "extra": [12, 12, 12, 20, 20, 20], "neg": 0, "team": "B"},
+      {"name": "Pigeon3", "perm": [6, 6], "extra": [12, 12, 12, 20, 20, 20], "neg": 0, "team": "B"},
+    ] },
+  "Rats": { rules: {"target": 21, "gameMode": "first_to", "gameLength": 4, "roundLimit": 0, "contention": "off", "teams": false, "tieDie": "20", "refillEachRound": false, "rerollExtremes": true, "bonusCombo": true, "doublesDie": true, "doublesFaces": "1,2,4,8,16,32", "overReroll": "once", "stickFinal": true, "openChoices": false, "winnerKeeps": false, "winnerSalvage": false, "exactBonus": false, "negative": true, "negPerRound": false, "negOverTarget": true},
+    players: [
+      {"name": "Death", "perm": [20, 6], "extra": [2, 4, 6, 8, 10, 12, 20], "neg": 0, "team": "A"},
+      {"name": "Rat1", "perm": [10, 10], "extra": [2, 2, 2, 2], "neg": 0, "team": "B"},
+      {"name": "Rat2", "perm": [10, 10], "extra": [2, 2, 2, 2], "neg": 0, "team": "B"},
+    ] },
+  "Blursed": { rules: {"target": 21, "gameMode": "first_to", "gameLength": 4, "roundLimit": 0, "contention": "off", "teams": false, "tieDie": "20", "refillEachRound": false, "rerollExtremes": true, "bonusCombo": true, "doublesDie": true, "doublesFaces": "1,2,4,8,16,32", "rerollAfterDoubles": false, "overReroll": "once", "coinTrade": true, "stickFinal": true, "openChoices": false, "winnerKeeps": false, "winnerSalvage": false, "exactBonus": false, "negative": true, "negPerRound": false, "negOverTarget": true},
+    players: [
+      {"name": "Death", "perm": [20, 6], "extra": [4, 6, 8, 10, 12, {"name": "Cursed Coin", "faces": ["curse", "bless"]}, {"name": "Cursed d20", "faces": ["curse", 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "bless"]}], "neg": 0, "team": "A"},
+      {"name": "Cat", "perm": [20, 6], "extra": [2, 4, 6, 8, 10, 12, 20], "neg": 0, "team": "B"},
+    ] },
+};
+const isBuiltin = n => Object.prototype.hasOwnProperty.call(BUILTIN_PRESETS, n);
 
 const RULES_TXT = `Each player starts with
 Permanent dice: d20, d6
@@ -198,72 +256,128 @@ All players who chose a die roll at the same time. This is added to the total. G
  - if anyone is out of contention of winning or drawing the game, they are out of the game.`;
 
 /* ===================================================================== CONFIG */
+/* Die specs in a setup: a number N is a standard dN; an object { name, faces } is a custom die.
+   Faces are numbers, or 'curse' (skull: your score becomes 0) or 'bless' (wings: your score becomes the threshold). */
 function defaultRules() { const r = {}; VARIANTS.forEach(v => r[v.id] = v.def); return r; }
 function defaultPlayer(name, team) { return { name, perm: [20, 6], extra: [2, 4, 6, 8, 10, 12, 20], neg: 0, team: team || 'A' }; }
-function defaultCfg() { return { v: 3, preset: DEFAULT_PRESET, rules: defaultRules(), players: [defaultPlayer('Death', 'A'), defaultPlayer('Cat', 'B')] }; }
+function normRules(r) { const d = defaultRules(), out = {}; VARIANTS.forEach(v => out[v.id] = r && v.id in r ? r[v.id] : d[v.id]); return out; }
+function defaultCfg() { return presetCfg(DEFAULT_PRESET); }
 function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
 function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+const clone = o => JSON.parse(JSON.stringify(o));
 
+const STORE_DICE = 'sevenSecrets.dice.v1';
 let CFG = load(STORE_CFG) || defaultCfg();
-CFG.rules = Object.assign(defaultRules(), CFG.rules || {}); // pick up newly added variants
+CFG.rules = normRules(CFG.rules); // pick up newly added variants, drop removed ones
 CFG.players.forEach((p, i) => { if (!p.team) p.team = TEAMS[i % TEAMS.length]; });
 let S = load(STORE_GAME);   // game state (null = on setup screen)
-if (S && S.counted === undefined) S = null; // saved game from an older version
+if (S && S.ver !== 4) S = null; // saved game from an older version
 if ((CFG.v || 1) < 2) { CFG.rules.contention = 'off'; CFG.v = 2; } // v2: contention default changed to off
 if (CFG.v < 3) { CFG.rules.roundLimit = 0; CFG.v = 3; }             // v3: no round limit by default
-if (!CFG.preset) CFG.preset = DEFAULT_PRESET;
+if (CFG.v < 4) { CFG.v = 4; }                                       // v4: custom dice, coin trade
+if (!CFG.preset || CFG.preset === 'Default') CFG.preset = DEFAULT_PRESET; // 'Default' was renamed 'Cat'
 
 /* ---- Presets: named setups (players + rules). "Default" is built in and can't be overwritten. ---- */
 let PRESETS = load(STORE_PRESETS) || {};
-const presetNames = () => [DEFAULT_PRESET, ...Object.keys(PRESETS).filter(n => n !== DEFAULT_PRESET).sort()];
+const userPresetNames = () => Object.keys(PRESETS).filter(n => !isBuiltin(n)).sort();
+const presetNames = () => [...Object.keys(BUILTIN_PRESETS), ...userPresetNames()];
 const cfgBody = c => JSON.stringify({ rules: c.rules, players: c.players });
 function presetCfg(name) {
-  if (name === DEFAULT_PRESET || !PRESETS[name]) return defaultCfg();
-  const c = JSON.parse(JSON.stringify(PRESETS[name]));
-  c.rules = Object.assign(defaultRules(), c.rules || {});
+  const src = isBuiltin(name) ? BUILTIN_PRESETS[name] : PRESETS[name];
+  if (!src) return presetCfg(DEFAULT_PRESET);
+  const c = clone(src);
+  c.rules = normRules(c.rules);
   (c.players || []).forEach((p, i) => { if (!p.team) p.team = TEAMS[i % TEAMS.length]; });
-  return { v: 3, preset: name, rules: c.rules, players: c.players };
+  return { v: 4, preset: name, rules: c.rules, players: c.players };
 }
 const presetModified = () => cfgBody(CFG) !== cfgBody(presetCfg(CFG.preset));
 function savePreset(name) {
   name = (name || '').trim();
   if (!name) return 'Type a name for the preset first.';
-  if (name === DEFAULT_PRESET) return 'The Default preset can\'t be overwritten. Pick another name.';
+  if (isBuiltin(name)) return `"${name}" is a built-in preset and can't be overwritten. Pick another name.`;
   PRESETS[name] = JSON.parse(cfgBody(CFG));
   CFG.preset = name; save(STORE_PRESETS, PRESETS);
   return '';
 }
-function exportPresets() {
-  const blob = new Blob([JSON.stringify(PRESETS, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'SevenSecrets_presets.json'; a.click();
+function download(name, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
 }
-function importPresets(file) {
+function importFile(file) {
   const fr = new FileReader();
   fr.onload = () => {
     try {
       const data = JSON.parse(fr.result);
-      Object.keys(data).forEach(k => { if (k !== DEFAULT_PRESET && data[k] && Array.isArray(data[k].players)) PRESETS[k] = data[k]; });
-      save(STORE_PRESETS, PRESETS); render(); alertBox('Presets imported.', true);
+      const presets = data.presets || data, dice = data.dice || [];
+      Object.keys(presets).forEach(k => { if (!isBuiltin(k) && presets[k] && Array.isArray(presets[k].players)) PRESETS[k] = presets[k]; });
+      dice.forEach(d => { if (d && d.name && Array.isArray(d.faces) && !DICE.some(x => x.name === d.name)) DICE.push({ name: d.name, faces: d.faces }); });
+      save(STORE_PRESETS, PRESETS); save(STORE_DICE, DICE); render(); alertBox('Presets imported.', true);
     } catch (e) { alertBox('That file is not a presets file.'); }
   };
   fr.readAsText(file);
 }
+
+/* ---- Custom die library (saved die types, shared by all presets) ---- */
+/* Built-in custom dice: always in the library, can't be edited or deleted (Duplicate makes an editable copy). */
+const BUILTIN_DICE = [
+  {"name": "Cursed d20", "faces": ["curse", 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "bless"]},
+  {"name": "Cursed Coin", "faces": ["curse", "bless"]},
+];
+const sameDie = (a, b) => a.name === b.name && JSON.stringify(a.faces) === JSON.stringify(b.faces);
+let DICE = (load(STORE_DICE) || []).filter(d => !BUILTIN_DICE.some(b => sameDie(b, d))); // drop copies of built-ins
+function parseFaces(text) {
+  const out = [];
+  String(text).split(/[,\s]+/).forEach(t => {
+    const k = t.trim().toLowerCase();
+    if (!k) return;
+    if (['skull', 'curse', '💀', 'x'].includes(k)) out.push('curse');
+    else if (['wings', 'wing', 'bless', 'blessing', 'w'].includes(k)) out.push('bless');
+    else if (/^-?\d+$/.test(k)) out.push(parseInt(k, 10));
+  });
+  return out;
+}
+const facesText = faces => faces.map(f => f === 'curse' ? 'skull' : f === 'bless' ? 'wings' : f).join(', ');
+const specLabel = s => typeof s === 'number' ? `d${s}` : s.name;
+const specSortKey = s => typeof s === 'number' ? s : 1000 + s.faces.length;
+
 let HIST = [];              // undo stack (JSON snapshots of S)
-const UI = { neg: false };  // transient UI state
+const UI = { neg: false, msg: null, edit: null, scroll: false };  // transient UI state
+
+/* ===================================================================== ICONS */
+const SKULL = '<svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M12 2C7 2 3.5 5.6 3.5 10.2c0 2.7 1.2 4.6 3 5.8V19a1 1 0 0 0 1 1h1.5v-2h1.5v2h3v-2h1.5v2h1.5a1 1 0 0 0 1-1v-3c1.8-1.2 3-3.1 3-5.8C20.5 5.6 17 2 12 2zM6.5 11a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0-4.2 0zM13.3 11a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0-4.2 0zM12 13.2l-1.3 2.4h2.6z"/></svg>';
+const WINGS = '<svg class="w" viewBox="0 3.5 24 11"><g fill="currentColor"><path d="M11 9C8.5 5 3.5 4.2 1 6c1.8.1 3.2.8 3.8 1.9C3 7.8 1.8 8.6 1.2 10c1.8-.4 3.2 0 3.9.9-1.5.3-2.5 1.2-2.9 2.6 2.6-1 5.6-1 8.8-2z"/><path d="M13 9c2.5-4 7.5-4.8 10-3-1.8.1-3.2.8-3.8 1.9 1.8-.1 3 .7 3.6 2.1-1.8-.4-3.2 0-3.9.9 1.5.3 2.5 1.2 2.9 2.6-2.6-1-5.6-1-8.8-2z"/><circle cx="12" cy="10.5" r="1.4"/></g></svg>';
+const faceHtml = v => v === 'curse' ? `<span class="face" title="Curse: score becomes 0">${SKULL}</span>`
+  : v === 'bless' ? `<span class="face" title="Blessing: score becomes the threshold">${WINGS}</span>` : esc(v);
+const facesPreview = faces => faces.map(faceHtml).join(' · ');
 
 /* ===================================================================== ENGINE */
 const rnd = sides => 1 + Math.floor(Math.random() * sides);
 const rule = id => S.rules[id];
-const sum = a => a.reduce((x, y) => x + y, 0);
 function log(text, cls) { S.log.push({ text, cls: cls || '' }); }
-function mkDie(sides, kind) { return { id: S.nextId++, sides: +sides, kind: kind || 'normal' }; }
-function dieLabel(d) { return d.kind === 'doubles' ? 'doubles die' : `d${d.sides}`; }
-function doublesFaces() {
-  const f = String(rule('doublesFaces')).split(/[,\s]+/).map(Number).filter(n => Number.isFinite(n) && n !== 0);
-  return f.length ? f : [1, 2, 4, 8, 16, 32];
+const T = () => +rule('target');
+// In-game die: { id, label, faces, kind: 'normal' | 'custom' | 'doubles', std: N or null }
+function specToDie(spec) {
+  if (typeof spec === 'number') return { label: `d${spec}`, faces: Array.from({ length: spec }, (_, i) => i + 1), kind: 'normal', std: spec };
+  return { label: spec.name || 'custom die', faces: spec.faces.slice(), kind: 'custom', std: null };
 }
-const rollDoubles = () => { const f = doublesFaces(); return f[rnd(f.length) - 1]; };
-function rollDie(d) { return d.kind === 'doubles' ? rollDoubles() : rnd(d.sides); }
+function mkDie(spec) { return Object.assign({ id: S.nextId++ }, specToDie(spec)); }
+function doublesFaces() { const f = parseFaces(rule('doublesFaces')); return f.length >= 2 ? f : [1, 2, 4, 8, 16, 32]; }
+function mkDoubles() { return { id: S.nextId++, label: 'doubles die', faces: doublesFaces(), kind: 'doubles', std: null }; }
+const dieLabel = d => d.label;
+const rollDie = d => d.faces[rnd(d.faces.length) - 1];
+const numFaces = d => d.faces.filter(f => typeof f === 'number');
+const dMin = d => Math.min(...numFaces(d)), dMax = d => Math.max(...numFaces(d));
+const faceText = v => v === 'curse' ? `skull (curse: score → 0)` : v === 'bless' ? `wings (blessing: score → ${T()})` : String(v);
+// Score: permanent numbers first, then permanent skull/wings, then later rolls in the order they happened.
+function applyFace(t, v, neg) { return v === 'curse' ? 0 : v === 'bless' ? T() : t + (neg ? -v : v); }
+function total(p) {
+  if (!p.r || !p.r.perm.length) return 0;
+  let t = 0;
+  p.r.perm.forEach(v => { if (typeof v === 'number') t += v; });
+  p.r.perm.forEach(v => { if (typeof v !== 'number') t = applyFace(t, v); });
+  p.r.seq.forEach(e => { t = applyFace(t, e.value, e.neg); });
+  return t;
+}
 // Teams: with teams off, every player is their own team.
 const teamKey = p => rule('teams') ? 'T' + p.team : 'P' + S.players.indexOf(p);
 const teamName = k => {
@@ -274,23 +388,18 @@ const teamKeys = () => [...new Set(S.players.map(teamKey))];
 const liveTeams = () => teamKeys().filter(k => S.players.some(p => teamKey(p) === k && !p.out));
 const tokens = k => S.tokens[k] || 0;
 function award(p, n) { p.points += n; S.tokens[teamKey(p)] = tokens(teamKey(p)) + n; }
-function total(p) {
-  if (!p.r) return 0;
-  return sum(p.r.perm) + sum(p.r.dbl) + sum(p.r.extra.map(e => e.neg ? -e.value : e.value));
-}
 const active = () => S.players.filter(p => !p.out);
-const T = () => +rule('target');
 
 function newGame() {
   const rules = Object.assign({}, CFG.rules);
-  S = { rules, round: 0, phase: 'opening', players: [], discard: [], nextId: 1, prompt: null, tokens: {}, counted: 0,
+  S = { ver: 4, rules, round: 0, phase: 'opening', players: [], discard: [], nextId: 1, prompt: null, tokens: {}, counted: 0,
         openQ: [], openingRolled: false, order: [], turn: 0, log: [], summary: null, result: null };
   S.players = CFG.players.map((c, i) => ({
     name: (c.name || '').trim() || `Player ${i + 1}`, color: COLORS[i % COLORS.length], team: c.team || 'A',
-    permSides: c.perm.slice(), startExtra: c.extra.slice(), negStart: +c.neg || 0, negLeft: +c.neg || 0,
+    permDice: c.perm.map(specToDie), startExtra: clone(c.extra), negStart: +c.neg || 0, negLeft: +c.neg || 0,
     pool: [], points: 0, lives: rules.gameMode === 'lives' ? +rules.gameLength : 0, out: false, r: null,
   }));
-  S.players.forEach(p => p.pool = p.startExtra.map(s => mkDie(s)));
+  S.players.forEach(p => p.pool = p.startExtra.map(mkDie));
   HIST = [];
   log('New game: ' + teamKeys().map(teamName).join(' vs '), 'round');
   startRound();
@@ -299,28 +408,28 @@ function newGame() {
 function startRound() {
   S.round++; S.prompt = null; S.summary = null; S.openingRolled = false; S.order = []; S.turn = 0;
   S.players.forEach(p => {
-    p.r = { perm: [], dbl: [], extra: [], spent: [], stuck: false, choice: null, overRerolls: 0 };
+    p.r = { perm: [], seq: [], spent: [], stuck: false, choice: null, overRerolls: 0 };
     if (rule('negPerRound')) p.negLeft = p.negStart;
-    if (rule('refillEachRound') && !p.out) p.pool = p.startExtra.map(s => mkDie(s));
+    if (rule('refillEachRound') && !p.out) p.pool = p.startExtra.map(mkDie);
   });
   S.phase = 'opening';
   log(`Round ${S.round}`, 'round');
 }
 
 // ---- Step 1 ----
-function fmtPerm(p) { return p.permSides.map((s, i) => `d${s}:${p.r.perm[i]}`).join(' '); }
-const allMin = p => p.r.perm.length >= 2 && p.r.perm.every(v => v === 1);
-const allMax = p => p.r.perm.length >= 2 && p.r.perm.every((v, i) => v === p.permSides[i]);
-function isBonusCombo(p) { // the biggest permanent die shows its max, every other die shows 1  ({20,1})
+function fmtPerm(p) { return p.permDice.map((d, i) => `${d.label}:${faceText(p.r.perm[i])}`).join(' '); }
+const allMin = p => p.r.perm.length >= 2 && p.r.perm.every((v, i) => v === dMin(p.permDice[i]));
+const allMax = p => p.r.perm.length >= 2 && p.r.perm.every((v, i) => v === dMax(p.permDice[i]));
+function isBonusCombo(p) { // the biggest permanent die shows its max, every other die shows its min  ({20,1})
   if (p.r.perm.length < 2) return false;
-  const big = Math.max(...p.permSides);
-  return p.r.perm.some((v, i) => p.permSides[i] === big && v === big &&
-    p.r.perm.every((w, j) => j === i || w === 1));
+  const big = Math.max(...p.permDice.map(d => d.faces.length));
+  return p.r.perm.some((v, i) => p.permDice[i].faces.length === big && v === dMax(p.permDice[i]) &&
+    p.r.perm.every((w, j) => j === i || w === dMin(p.permDice[j])));
 }
 const isDoubles = p => new Set(p.r.perm).size < p.r.perm.length;
 
 function rollOpening() {
-  active().forEach(p => { p.r.perm = p.permSides.map(rnd); log(`${p.name} rolls ${fmtPerm(p)} = ${total(p)}`); });
+  active().forEach(p => { p.r.perm = p.permDice.map(rollDie); log(`${p.name} rolls ${fmtPerm(p)} = ${total(p)}`); });
   S.openingRolled = true;
   S.openQ = S.players.map((p, i) => ({ pi: i, stage: 'special' })).filter(it => !S.players[it.pi].out);
   runOpening();
@@ -332,8 +441,8 @@ function runOpening() {
     if (it.stage === 'special') {
       let guard = 0;
       while (rule('rerollExtremes') && (allMin(p) || allMax(p)) && guard++ < 100) {
-        const why = allMin(p) ? 'all 1s' : 'all max';
-        p.r.perm = p.permSides.map(rnd);
+        const why = allMin(p) ? 'all minimums' : 'all maximums';
+        p.r.perm = p.permDice.map(rollDie);
         log(`${p.name} rolled ${why}, re-rolls: ${fmtPerm(p)} = ${total(p)}`);
       }
       it.stage = 'bonus'; continue;
@@ -351,7 +460,11 @@ function runOpening() {
     if (it.stage === 'over') {
       const mode = rule('overReroll');
       const allowed = mode === 'repeat' ? 999 : mode === 'once' ? 1 : 0;
-      if (total(p) > T() && p.r.overRerolls < allowed) { S.prompt = { type: 'over', pi: it.pi }; return; }
+      const usedDoubles = p.r.seq.some(e => e.src === 'dbl');
+      if (total(p) > T() && p.r.overRerolls < allowed) {
+        if (usedDoubles && !rule('rerollAfterDoubles')) log(`${p.name} is over ${T()} but gave up the re-roll by rolling the doubles die.`, 'bad');
+        else { S.prompt = { type: 'over', pi: it.pi }; return; }
+      }
       S.openQ.shift(); continue;
     }
   }
@@ -363,16 +476,16 @@ function runOpening() {
 function answer(arg) {
   const pr = S.prompt, p = S.players[pr.pi];
   if (pr.type === 'bonus') {
-    if (arg === 'dd') { p.pool.push(mkDie(6, 'doubles')); log(`${p.name} gains the doubles die.`); }
+    if (arg === 'dd') { p.pool.push(mkDoubles()); log(`${p.name} gains the doubles die as an extra die.`); }
     else if (arg !== 'skip') { const d = takeFromDiscard(+arg); p.pool.push(d); log(`${p.name} takes ${dieLabel(d)} from the discard pile.`); }
     else log(`${p.name} skips the bonus.`);
   } else if (pr.type === 'doubles') {
-    if (arg === 'yes') { const v = rollDoubles(); p.r.dbl.push(v); log(`${p.name} rolls the doubles die: +${v} = ${total(p)}`); }
+    if (arg === 'yes') { const d = mkDoubles(), v = rollDie(d); p.r.seq.push({ die: d, value: v, neg: false, src: 'dbl' }); log(`${p.name} rolls the doubles die: ${faceText(v)} = ${total(p)}`); }
     else log(`${p.name} declines the doubles die.`);
   } else if (pr.type === 'over') {
-    const i = +arg, old = p.r.perm[i];
-    p.r.perm[i] = rnd(p.permSides[i]); p.r.overRerolls++;
-    log(`${p.name} is over ${T()}, re-rolls d${p.permSides[i]} (${old} → ${p.r.perm[i]}) = ${total(p)}`);
+    const i = +arg, old = p.r.perm[i], d = p.permDice[i];
+    p.r.perm[i] = rollDie(d); p.r.overRerolls++;
+    log(`${p.name} is over ${T()}, re-rolls ${d.label} (${faceText(old)} → ${faceText(p.r.perm[i])}) = ${total(p)}`);
   } else if (pr.type === 'salvage') {
     if (arg !== 'skip') { const d = takeFromDiscard(+arg); p.pool.push(d); log(`${p.name} salvages ${dieLabel(d)} from the discard pile.`); }
     S.prompt = null; finishRound(); return;
@@ -389,6 +502,8 @@ function canAct(p) {
   if (t < T()) return true;
   return t > T() && rule('negative') && rule('negOverTarget') && p.negLeft > 0;
 }
+// The "roll as negative" box starts ticked when the player is over the threshold, unticked otherwise.
+function defaultNeg() { const p = currentChooser(); UI.neg = !!(p && rule('negative') && p.negLeft > 0 && total(p) > T()); }
 function startPass() {
   S.players.forEach(p => p.r.choice = null);
   const el = S.players.map((p, i) => i).filter(i => canAct(S.players[i]));
@@ -400,7 +515,7 @@ function startPass() {
     const g = byTotal[t];
     S.order.push(...(g.length > 1 ? tieBreak(g) : g));
   });
-  S.turn = 0; S.phase = 'choose'; UI.neg = false;
+  S.turn = 0; S.phase = 'choose'; defaultNeg();
 }
 function tieBreak(idxs) {
   const die = +rule('tieDie');
@@ -411,7 +526,15 @@ function tieBreak(idxs) {
   }
   return idxs;
 }
-function currentChooser() { return S.phase === 'choose' ? S.players[S.order[S.turn]] : null; }
+function currentChooser() { return S && S.phase === 'choose' ? S.players[S.order[S.turn]] : null; }
+const coinsOf = p => p.pool.filter(d => d.std === 2);
+function tradeCoin(discardId) {
+  const p = currentChooser(), coin = coinsOf(p)[0];
+  if (!coin || !rule('coinTrade')) return;
+  const got = takeFromDiscard(discardId);
+  p.pool.splice(p.pool.indexOf(coin), 1); S.discard.push(coin); p.pool.push(got);
+  log(`${p.name} trades a d2 (coin) for ${dieLabel(got)} from the discard pile.`);
+}
 function chooseDie(dieId, neg) {
   const p = currentChooser();
   if (neg && !(rule('negative') && p.negLeft > 0)) neg = false;
@@ -428,8 +551,8 @@ function stick() {
   nextTurn();
 }
 function nextTurn() {
-  S.turn++; UI.neg = false;
-  if (S.turn < S.order.length) return;
+  S.turn++;
+  if (S.turn < S.order.length) return defaultNeg();
   const anyRoll = S.order.some(i => { const c = S.players[i].r.choice; return c && c !== 'stick'; });
   if (anyRoll) S.phase = 'reveal'; else endRound();
 }
@@ -442,10 +565,11 @@ function revealRolls() {
     const k = p.pool.findIndex(d => d.id === c.dieId);
     const d = p.pool.splice(k, 1)[0];
     const v = rollDie(d);
-    p.r.extra.push({ die: d, value: v, neg: c.neg });
+    p.r.seq.push({ die: d, value: v, neg: c.neg, src: 'extra' });
     p.r.spent.push(d);
     if (c.neg) p.negLeft--;
-    log(`${p.name} rolls ${c.neg ? 'negative ' : ''}${dieLabel(d)}: ${c.neg ? '−' : '+'}${v} = ${total(p)}`);
+    const shown = typeof v === 'number' ? `${c.neg ? '−' : '+'}${v}` : faceText(v);
+    log(`${p.name} rolls ${c.neg ? 'negative ' : ''}${dieLabel(d)}: ${shown} = ${total(p)}`);
   });
   startPass();
 }
@@ -457,7 +581,6 @@ function endRound() {
   const ok = act.filter(p => total(p) <= tgt);
   let winners = [];
   if (ok.length) { const m = Math.max(...ok.map(total)); winners = ok.filter(p => total(p) === m); }
-  else if (rule('allBustClosest') && act.length) { const m = Math.min(...act.map(total)); winners = act.filter(p => total(p) === m); }
   act.filter(p => total(p) > tgt).forEach(p => log(`${p.name} is bust (${total(p)}).`, 'bad'));
 
   let text;
@@ -489,7 +612,6 @@ function endRound() {
 function finishRound() {
   const mode = rule('gameMode'), N = +rule('gameLength'), act = active();
   const limit = mode === 'rounds' ? N : mode === 'first_to' ? +rule('roundLimit') : 0;
-  const con = rule('contention');
   // Lives: 0 lives is always out
   if (mode === 'lives') {
     const dying = act.filter(p => p.lives <= 0);
@@ -497,23 +619,20 @@ function finishRound() {
     dying.forEach(p => { p.out = true; log(`${p.name} is out of lives and out of the game.`, 'bad'); });
   }
   // Out of contention (by team; with teams off each player is a team)
-  if (mode !== 'lives' || limit > 0) {
-    const live = liveTeams();
-    const lead = Math.max(...live.map(tokens));
-    const knock = (k, why) => S.players.filter(p => teamKey(p) === k && !p.out).forEach(p => { p.out = true; log(`${p.name} is out of contention (${why}).`, 'bad'); });
-    if (con === 'math' && limit > 0 && mode !== 'lives') {
-      const maxPer = rule('exactBonus') ? 2 : 1, left = Math.max(0, limit - S.counted);
-      live.forEach(k => { if (tokens(k) + left * maxPer < lead) knock(k, "can't catch the leader"); });
-    }
+  if (rule('contention') === 'math' && limit > 0 && mode !== 'lives') {
+    const live = liveTeams(), lead = Math.max(...live.map(tokens));
+    const maxPer = rule('exactBonus') ? 2 : 1, left = Math.max(0, limit - S.counted);
+    live.forEach(k => {
+      if (tokens(k) + left * maxPer < lead)
+        S.players.filter(p => teamKey(p) === k && !p.out).forEach(p => { p.out = true; log(`${p.name} is out of contention (can't catch the leader).`, 'bad'); });
+    });
   }
   // Game over?
   const left = liveTeams();
   if (left.length <= 1) return gameOver(left, left.length ? 'Everyone else is out of the game.' : '');
   const top = Math.max(...left.map(tokens));
   if (mode === 'first_to' && top >= N) return gameOver(left.filter(k => tokens(k) === top), `Reached ${N} wins.`);
-  if (limit > 0 && S.counted >= limit) {
-    return gameOver(left.filter(k => tokens(k) === top), `${limit} scoring rounds played.`);
-  }
+  if (limit > 0 && S.counted >= limit) return gameOver(left.filter(k => tokens(k) === top), `${limit} scoring rounds played.`);
   S.phase = 'roundEnd';
 }
 function gameOver(teamWinners, why) {
@@ -529,35 +648,59 @@ function act(fn) {
   if (S) HIST.push(JSON.stringify(S));
   if (HIST.length > 300) HIST.shift();
   fn();
+  UI.scroll = true;
   persist(); render();
 }
 function persist() { save(STORE_CFG, CFG); save(STORE_GAME, S); }
+function readEditor() { // keep what is typed in the custom die editor
+  const n = document.getElementById('cdName'), f = document.getElementById('cdFaces');
+  if (UI.edit && n) { UI.edit.name = n.value; UI.edit.faces = f.value; }
+}
 
-const ACTIONS = {
-  // setup
+const SETUP_ACTIONS = {
   addPlayer: () => { const n = CFG.players.length; if (n < MAX_PLAYERS) CFG.players.push(defaultPlayer(`Player ${n + 1}`, TEAMS[n % TEAMS.length])); },
-  dupPlayer: e => { if (CFG.players.length < MAX_PLAYERS) { const c = JSON.parse(JSON.stringify(CFG.players[+e.pi])); c.name += ' copy'; CFG.players.splice(+e.pi + 1, 0, c); } },
+  dupPlayer: e => { if (CFG.players.length < MAX_PLAYERS) { const c = clone(CFG.players[+e.pi]); c.name += ' copy'; CFG.players.splice(+e.pi + 1, 0, c); } },
   rmPlayer: e => { if (CFG.players.length > MIN_PLAYERS) CFG.players.splice(+e.pi, 1); },
-  rmPerm: e => { const p = CFG.players[+e.pi]; if (p.perm.length > 1) p.perm.splice(+e.k, 1); },
-  rmExtra: e => CFG.players[+e.pi].extra.splice(+e.k, 1),
+  rmDie: e => { const list = CFG.players[+e.pi][e.list]; if (e.list === 'extra' || list.length > 1) list.splice(+e.k, 1); },
+  dupDie: e => { const list = CFG.players[+e.pi][e.list]; list.splice(+e.k + 1, 0, clone(list[+e.k])); },
   resetRules: () => { CFG.rules = defaultRules(); },
   resetAll: () => { CFG = defaultCfg(); },
   savePreset: () => { const el = document.getElementById('presetName'); const err = savePreset(el ? el.value : ''); alertBox(err || `Saved preset "${CFG.preset}".`, !err); },
-  delPreset: () => { if (CFG.preset !== DEFAULT_PRESET && confirm(`Delete preset "${CFG.preset}"?`)) { delete PRESETS[CFG.preset]; save(STORE_PRESETS, PRESETS); CFG = defaultCfg(); } },
+  delPreset: () => { if (!isBuiltin(CFG.preset)) ask({ text: `Delete preset "${CFG.preset}"?`, ok: 'Delete',
+    onOk: () => { delete PRESETS[CFG.preset]; save(STORE_PRESETS, PRESETS); CFG = defaultCfg(); persist(); render(); } }); },
   revertPreset: () => { CFG = presetCfg(CFG.preset); },
-  exportPresets: () => exportPresets(),
+  exportPresets: () => download('SevenSecrets_presets.json', { presets: PRESETS, dice: DICE }),
   importPresets: () => document.getElementById('presetFile').click(),
+  // custom die library
+  cdNew: () => { UI.edit = { idx: -1, name: 'Cursed d6', faces: '1, 2, 3, 4, 5, skull' }; },
+  cdEdit: e => { const d = DICE[+e.k]; UI.edit = { idx: +e.k, name: d.name, faces: facesText(d.faces) }; },
+  cdDup: e => { const d = clone(DICE[+e.k]); d.name += ' copy'; DICE.splice(+e.k + 1, 0, d); save(STORE_DICE, DICE); },
+  cdDupBuiltin: e => { const d = clone(BUILTIN_DICE[+e.k]); d.name += ' copy'; DICE.push(d); save(STORE_DICE, DICE); },
+  cdDel: e => ask({ text: `Delete the custom die "${DICE[+e.k].name}" from your library? Players who already have it keep it.`, ok: 'Delete',
+    onOk: () => { DICE.splice(+e.k, 1); save(STORE_DICE, DICE); UI.edit = null; persist(); render(); } }),
+  cdSkull: () => { readEditor(); UI.edit.faces = (UI.edit.faces.trim() ? UI.edit.faces.trim() + ', ' : '') + 'skull'; },
+  cdWings: () => { readEditor(); UI.edit.faces = (UI.edit.faces.trim() ? UI.edit.faces.trim() + ', ' : '') + 'wings'; },
+  cdCancel: () => { UI.edit = null; },
+  cdSave: () => {
+    readEditor();
+    const name = UI.edit.name.trim(), faces = parseFaces(UI.edit.faces);
+    if (!name) return alertBox('Give the custom die a name.');
+    if (faces.length < 2) return alertBox('A custom die needs at least 2 faces: whole numbers, skull or wings.');
+    if (UI.edit.idx >= 0) DICE[UI.edit.idx] = { name, faces }; else DICE.push({ name, faces });
+    save(STORE_DICE, DICE); UI.edit = null; alertBox(`Saved custom die "${name}". Add it to a player from their "+ add" list.`, true);
+  },
+};
+const GAME_ACTIONS = {
   start: () => newGame(),
-  // game
   rollOpening: () => rollOpening(),
   answer: e => answer(e.arg),
   choose: e => chooseDie(+e.die, UI.neg),
+  trade: e => tradeCoin(+e.die),
   stick: () => stick(),
   reveal: () => revealRolls(),
   nextRound: () => startRound(),
   rematch: () => newGame(),
   toSetup: () => { S = null; HIST = []; },
-  undo: () => {},
   adj: e => { const p = S.players[+e.pi]; if (S.rules.gameMode === 'lives') p.lives += +e.d; else award(p, +e.d); log(`Manual fix: ${p.name} ${+e.d > 0 ? '+1' : '−1'} ${S.rules.gameMode === 'lives' ? 'life' : 'win'}.`); },
   toggleOut: e => { const p = S.players[+e.pi]; p.out = !p.out; log(`Manual fix: ${p.name} ${p.out ? 'removed from' : 'returned to'} the game.`); },
 };
@@ -566,23 +709,30 @@ document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-a]');
   if (!b || b.disabled) return;
   const a = b.dataset.a;
-  if (a === 'undo') { if (HIST.length) { S = JSON.parse(HIST.pop()); UI.neg = false; persist(); render(); } return; }
+  if (a === 'undo') { if (HIST.length) { S = JSON.parse(HIST.pop()); defaultNeg(); UI.scroll = true; persist(); render(); } return; }
   if (a === 'negToggle') { UI.neg = b.checked; return; }
-  const setupOnly = ['addPlayer', 'dupPlayer', 'rmPlayer', 'rmPerm', 'rmExtra', 'resetRules', 'resetAll', 'delPreset', 'revertPreset', 'exportPresets', 'importPresets'];
-  if (setupOnly.includes(a)) { ACTIONS[a](b.dataset); persist(); render(); return; }
-  if (a === 'savePreset') { ACTIONS.savePreset(); persist(); render(); return; }
+  if (SETUP_ACTIONS[a]) { if (!a.startsWith('cd')) readEditor(); SETUP_ACTIONS[a](b.dataset); persist(); render(); return; }
   if (a === 'start') { const err = validate(); if (err) { alertBox(err); return; } }
-  act(() => ACTIONS[a](b.dataset));
+  if (a === 'toSetup' && S.phase !== 'gameOver') return ask({ text: 'Quit this game and go back to the setup menu?', ok: 'Quit', onOk: () => act(() => GAME_ACTIONS.toSetup()) });
+  act(() => GAME_ACTIONS[a](b.dataset));
 });
 document.addEventListener('change', ev => {
   const el = ev.target, d = el.dataset;
-  if (el.id === 'presetSelect') { CFG = presetCfg(el.value); persist(); render(); return; }
-  if (el.id === 'presetFile') { if (el.files[0]) importPresets(el.files[0]); return; }
+  if (el.id === 'presetSelect') { readEditor(); CFG = presetCfg(el.value); persist(); render(); return; }
+  if (el.id === 'presetFile') { if (el.files[0]) importFile(el.files[0]); return; }
+  if (el.id === 'cdName' || el.id === 'cdFaces') { // update in place: a re-render here would swallow a click on Save
+    readEditor(); const f = parseFaces(UI.edit.faces), pv = document.getElementById('cdPreview');
+    if (pv) pv.innerHTML = `${f.length} sides: <span class="face">${facesPreview(f)}</span>`;
+    return;
+  }
   if (d.rule) {
+    readEditor();
     const v = VARIANTS.find(x => x.id === d.rule);
     CFG.rules[v.id] = v.type === 'bool' ? el.checked : v.type === 'number' ? +el.value : el.value;
     if (v.type === 'text' && !el.value.trim()) CFG.rules[v.id] = v.def;
-    persist(); render(); return;
+    persist();
+    if (v.type === 'bool' || v.type === 'select') render(); // typed fields keep the page as is so the next click isn't lost
+    return;
   }
   if (d.pf) {
     const p = CFG.players[+d.pi];
@@ -590,12 +740,23 @@ document.addEventListener('change', ev => {
     if (d.pf === 'neg') p.neg = Math.max(0, +el.value || 0);
     if (d.pf === 'team') p.team = el.value;
     if (d.pf === 'addPerm' || d.pf === 'addExtra') {
-      let s = el.value;
-      if (s === 'custom') s = prompt('Number of sides?', '30');
-      s = parseInt(s, 10);
-      if (s >= 2) (d.pf === 'addPerm' ? p.perm : p.extra).push(s);
-      if (d.pf === 'addExtra') p.extra.sort((a, b) => a - b);
-      render();
+      readEditor();
+      let s = el.value, spec = null;
+      const list = d.pf === 'addPerm' ? p.perm : p.extra;
+      const add = spec => {
+        if (spec !== null) list.push(spec);
+        if (d.pf === 'addExtra') p.extra.sort((a, b) => specSortKey(a) - specSortKey(b));
+        persist(); render();
+      };
+      if (s.startsWith('lib:')) { const lib = DICE[+s.slice(4)]; if (lib) spec = clone(lib); }
+      else if (s.startsWith('bi:')) { const lib = BUILTIN_DICE[+s.slice(3)]; if (lib) spec = clone(lib); }
+      else if (s === 'sides') {
+        render(); // reset the dropdown while the dialog is open
+        return ask({ text: 'How many sides should this die have?', input: '30', ok: 'Add die',
+          onOk: v => { const n = parseInt(v, 10); if (n >= 2 && n <= 1000) add(n); else alertBox('A die needs between 2 and 1000 sides.'); } });
+      }
+      else { const n = parseInt(s, 10); if (n >= 2) spec = n; }
+      return add(spec);
     }
     persist();
   }
@@ -605,11 +766,39 @@ function validate() {
   if (CFG.rules.teams && new Set(CFG.players.map(p => p.team)).size < 2) return 'With teams on, you need at least two different teams.';
   return '';
 }
+/* In-page dialog. Replaces confirm()/prompt(), which some viewers block. */
+function closeAsk() { const m = document.getElementById('modal'); if (m) m.remove(); }
+function ask(o) {
+  closeAsk();
+  const m = document.createElement('div'); m.id = 'modal'; m.className = 'modal';
+  const hasInput = o.input !== undefined;
+  m.innerHTML = `<div class="mbox"><div>${esc(o.text)}</div>
+    ${hasInput ? `<input id="mInput" type="number" min="2" max="1000" value="${esc(o.input)}" style="width:100px;margin-top:10px">` : ''}
+    <div class="row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button data-m="cancel">Cancel</button><button class="primary" data-m="ok">${esc(o.ok || 'OK')}</button></div></div>`;
+  document.body.appendChild(m);
+  const inp = m.querySelector('#mInput');
+  const done = ok => { const v = inp ? inp.value : undefined; closeAsk(); if (ok) o.onOk(v); };
+  m.addEventListener('click', ev => { const b = ev.target.closest('[data-m]'); if (b) done(b.dataset.m === 'ok'); else if (ev.target === m) done(false); });
+  m.addEventListener('keydown', ev => { if (ev.key === 'Enter') done(true); if (ev.key === 'Escape') done(false); });
+  (inp || m.querySelector('[data-m=ok]')).focus(); if (inp) inp.select();
+}
 function alertBox(msg, ok) { UI.msg = { text: msg, ok }; const el = document.getElementById('msg'); if (el) { el.textContent = msg; el.style.color = ok ? 'var(--good)' : 'var(--bad)'; } }
 
 /* ===================================================================== RENDER */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function render() { document.getElementById('app').innerHTML = S ? renderGame() : renderSetup(); UI.msg = null; }
+const FOOTER = '<footer>© 2026 Luther Williamson. All rights reserved.</footer>';
+function render() {
+  document.getElementById('app').innerHTML = (S ? renderGame() : renderSetup()) + FOOTER;
+  UI.msg = null;
+  if (S && UI.scroll) scrollToDecision();
+  UI.scroll = false;
+}
+// After each click, bring the next decision into view with as little scrolling as possible.
+function scrollToDecision() {
+  const target = document.querySelector('.pcard.turn, .pcard.prompt');
+  if (target) target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  else if (S.phase === 'roundEnd' || S.phase === 'gameOver') window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
 function renderSetup() {
   const groups = [...new Set(VARIANTS.map(v => v.group))];
@@ -623,18 +812,22 @@ function renderSetup() {
     return `<div class="rule"><div>${ctl}</div><div><b>${esc(v.name)}</b></div><div class="desc">${esc(v.desc)}</div></div>`;
   }).join('')).join('');
 
-  const dieSelect = (pi, pf) => `<select data-pi="${pi}" data-pf="${pf}"><option value="">+ add</option>${DIE_OPTIONS.map(s => `<option value="${s}">d${s}</option>`).join('')}<option value="custom">custom…</option></select>`;
+  const dieSelect = (pi, pf) => `<select data-pi="${pi}" data-pf="${pf}"><option value="">+ add</option>
+    ${DIE_OPTIONS.map(s => `<option value="${s}">d${s}</option>`).join('')}<option value="sides">dN (any sides)…</option>
+    <optgroup label="Custom dice">${BUILTIN_DICE.map((d, k) => `<option value="bi:${k}">${esc(d.name)}</option>`).join('')}${DICE.map((d, k) => `<option value="lib:${k}">${esc(d.name)}</option>`).join('')}</optgroup></select>`;
+  const chip = (spec, i, list, k) => `<span class="chip" ${typeof spec === 'number' ? '' : `title="${esc(facesText(spec.faces))}"`}>${esc(specLabel(spec))}${typeof spec === 'number' ? '' : ' ✦'}
+    <button data-a="dupDie" data-pi="${i}" data-list="${list}" data-k="${k}" title="duplicate">⧉</button><button data-a="rmDie" data-pi="${i}" data-list="${list}" data-k="${k}" title="remove">×</button></span>`;
   const n = CFG.players.length;
   const players = CFG.players.map((p, i) => `
     <div class="pcard">
       <div class="pname"><span class="dot" style="background:${COLORS[i % COLORS.length]}"></span>
         <input data-pi="${i}" data-pf="name" value="${esc(p.name)}" style="flex:1"></div>
-      <div class="field"><label>Permanent dice</label>
-        <div class="chips">${p.perm.map((s, k) => `<span class="chip">d${s}<button data-a="rmPerm" data-pi="${i}" data-k="${k}" title="remove">×</button></span>`).join('')}${dieSelect(i, 'addPerm')}</div></div>
-      <div class="field"><label>Extra dice</label>
-        <div class="chips">${p.extra.map((s, k) => `<span class="chip">d${s}<button data-a="rmExtra" data-pi="${i}" data-k="${k}" title="remove">×</button></span>`).join('')}${dieSelect(i, 'addExtra')}</div></div>
-      ${CFG.rules.teams ? `<div class="field"><label>Team</label><select data-pi="${i}" data-pf="team">${TEAMS.map(t => `<option value="${t}" ${p.team === t ? 'selected' : ''}>Team ${t}</option>`).join('')}</select></div>` : ''}
-      <div class="field"><label>Negative charges</label><input type="number" min="0" max="99" data-pi="${i}" data-pf="neg" value="${p.neg}">
+      <div class="dgroup"><div class="dhead"><label>Permanent dice (${p.perm.length})</label>${dieSelect(i, 'addPerm')}</div>
+        <div class="chips">${p.perm.map((s, k) => chip(s, i, 'perm', k)).join('')}</div></div>
+      <div class="dgroup"><div class="dhead"><label>Extra dice (${p.extra.length})</label>${dieSelect(i, 'addExtra')}</div>
+        <div class="chips">${p.extra.length ? p.extra.map((s, k) => chip(s, i, 'extra', k)).join('') : '<span class="muted small">none</span>'}</div></div>
+      ${CFG.rules.teams ? `<div class="field dgroup"><label>Team</label><select data-pi="${i}" data-pf="team">${TEAMS.map(t => `<option value="${t}" ${p.team === t ? 'selected' : ''}>Team ${t}</option>`).join('')}</select></div>` : ''}
+      <div class="field dgroup"><label>Negative charges</label><input type="number" min="0" max="99" data-pi="${i}" data-pf="neg" value="${p.neg}">
         <span class="muted small">${CFG.rules.negative ? 'times this player may roll a die as negative' : '(negative dice are off)'}</span></div>
       <div class="row" style="display:flex;gap:6px;margin-top:6px">
         <button class="small" data-a="dupPlayer" data-pi="${i}" ${n >= MAX_PLAYERS ? 'disabled' : ''}>Duplicate</button>
@@ -642,21 +835,42 @@ function renderSetup() {
       </div>
     </div>`).join('');
 
+  const ed = UI.edit;
+  const edFaces = ed ? parseFaces(ed.faces) : [];
+  const editor = ed ? `<div class="box ask" style="margin-top:8px">
+      <b>${ed.idx >= 0 ? 'Edit' : 'New'} custom die</b>
+      <div class="field"><label>Name</label><input id="cdName" value="${esc(ed.name)}" style="width:180px"></div>
+      <div class="field"><label>Faces</label><input id="cdFaces" value="${esc(ed.faces)}" style="flex:1;min-width:200px"></div>
+      <div class="row"><button class="small" data-a="cdSkull">+ <span class="face">${SKULL}</span> skull (score → 0)</button><button class="small" data-a="cdWings">+ <span class="face">${WINGS}</span> wings (score → threshold)</button></div>
+      <div class="small muted" style="margin-top:6px">Comma separated whole numbers, plus "skull" or "wings". <span id="cdPreview">${edFaces.length} sides: <span class="face">${facesPreview(edFaces)}</span></span></div>
+      <div class="row"><button class="primary small" data-a="cdSave">Save to library</button><button class="small" data-a="cdCancel">Cancel</button></div>
+    </div>` : '';
+  const library = `<div class="panel" style="margin-top:14px">
+      <div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1">Custom dice library</h2><button class="small" data-a="cdNew">+ New custom die</button></div>
+      <div class="small muted">Saved die types, available to every preset from a player's "+ add" list. Editing one here doesn't change dice players already have.</div>
+      ${BUILTIN_DICE.map((d, k) => `<div class="cdrow"><span class="nm">${esc(d.name)}</span><span class="badge">built-in</span><span class="muted small">d${d.faces.length}:</span><span class="face small">${facesPreview(d.faces)}</span><span style="flex:1"></span>
+        <button class="small" data-a="cdDupBuiltin" data-k="${k}">Duplicate</button></div>`).join('')}
+      ${DICE.length ? DICE.map((d, k) => `<div class="cdrow"><span class="nm">${esc(d.name)}</span><span class="muted small">d${d.faces.length}:</span><span class="face small">${facesPreview(d.faces)}</span><span style="flex:1"></span>
+        <button class="small" data-a="cdEdit" data-k="${k}">Edit</button><button class="small" data-a="cdDup" data-k="${k}">Duplicate</button><button class="small danger" data-a="cdDel" data-k="${k}">Delete</button></div>`).join('') : '<div class="muted small" style="margin-top:6px">No custom dice of your own yet.</div>'}
+      ${editor}
+    </div>`;
+
   return `
-  <header><h1>☠ Seven Secrets · Playtest</h1><span class="muted">setup</span><span class="spacer"></span>
-    <button data-a="resetAll" class="small danger" title="Go back to the Default preset">Reset to Default</button>
-    <button data-a="start" class="primary">Start game</button></header>
+  <header><div class="hrow"><h1 class="fixed">Seven Secrets · Playtest</h1><span class="muted fit">setup</span><span class="spacer"></span>
+    <button data-a="resetAll" class="small danger fixed" title="Go back to the Cat preset">Reset to Cat</button>
+    <button data-a="start" class="primary fixed">Start game</button></div></header>
   <main>
     <div class="panel" style="margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
       <b>Preset</b>
-      <select id="presetSelect">${presetNames().map(nm => `<option value="${esc(nm)}" ${nm === CFG.preset ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
+      <select id="presetSelect"><optgroup label="Built-in">${Object.keys(BUILTIN_PRESETS).map(nm => `<option value="${esc(nm)}" ${nm === CFG.preset ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</optgroup>
+        ${userPresetNames().length ? `<optgroup label="Your presets">${userPresetNames().map(nm => `<option value="${esc(nm)}" ${nm === CFG.preset ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</optgroup>` : ''}</select>
       ${presetModified() ? `<span class="badge">modified</span><button class="small" data-a="revertPreset">Revert</button>` : ''}
-      <button class="small danger" data-a="delPreset" ${CFG.preset === DEFAULT_PRESET ? 'disabled' : ''}>Delete</button>
+      <button class="small danger" data-a="delPreset" ${isBuiltin(CFG.preset) ? 'disabled' : ''}>Delete</button>
       <span class="spacer" style="flex:1"></span>
-      <input id="presetName" placeholder="Preset name" value="${CFG.preset === DEFAULT_PRESET ? '' : esc(CFG.preset)}" style="width:170px">
+      <input id="presetName" placeholder="Preset name" value="${isBuiltin(CFG.preset) ? '' : esc(CFG.preset)}" style="width:170px">
       <button class="small" data-a="savePreset">Save as preset</button>
-      <button class="small" data-a="exportPresets" title="Download all your presets as a file">Export</button>
-      <button class="small" data-a="importPresets" title="Load presets from an exported file">Import</button>
+      <button class="small" data-a="exportPresets" title="Download your presets and custom dice as a file">Export</button>
+      <button class="small" data-a="importPresets" title="Load presets and custom dice from an exported file">Import</button>
       <input type="file" id="presetFile" accept=".json,application/json" style="display:none">
     </div>
     <div id="msg" style="color:${UI.msg && UI.msg.ok ? 'var(--good)' : 'var(--bad)'};margin-bottom:6px">${UI.msg ? esc(UI.msg.text) : ''}</div>
@@ -667,8 +881,9 @@ function renderSetup() {
           <button class="small" data-a="addPlayer" ${n >= MAX_PLAYERS ? 'disabled' : ''}>+ Add player</button>
         </div>
         <div class="players">${players}</div>
+        ${library}
         <div class="panel" style="margin-top:14px">
-          <details><summary>Rules.txt (base game)</summary><pre class="rules">${esc(RULES_TXT)}</pre></details>
+          <details><summary>Rules</summary><pre class="rules">${esc(RULES_TXT)}</pre></details>
         </div>
       </div>
       <div class="panel">
@@ -688,10 +903,10 @@ const PHASE_LABEL = {
 function renderGame() {
   const mode = rule('gameMode'), N = rule('gameLength');
   let mainBtn = '';
-  if (S.phase === 'opening' && !S.openingRolled) mainBtn = `<button class="primary" data-a="rollOpening">Roll permanent dice</button>`;
-  if (S.phase === 'reveal') mainBtn = `<button class="primary" data-a="reveal">Roll chosen dice</button>`;
-  if (S.phase === 'roundEnd') mainBtn = `<button class="primary" data-a="nextRound" ${S.prompt ? 'disabled' : ''}>Next round</button>`;
-  if (S.phase === 'gameOver') mainBtn = `<button class="primary" data-a="rematch">Rematch (same setup)</button>`;
+  if (S.phase === 'opening' && !S.openingRolled) mainBtn = `<button class="primary fixed" data-a="rollOpening">Roll permanent dice</button>`;
+  if (S.phase === 'reveal') mainBtn = `<button class="primary fixed" data-a="reveal">Roll chosen dice</button>`;
+  if (S.phase === 'roundEnd') mainBtn = `<button class="primary fixed" data-a="nextRound" ${S.prompt ? 'disabled' : ''}>Next round</button>`;
+  if (S.phase === 'gameOver') mainBtn = `<button class="primary fixed" data-a="rematch">Rematch (same setup)</button>`;
   const chooser = currentChooser();
   let phase = PHASE_LABEL[S.phase] || S.phase;
   if (chooser) phase += ` · ${chooser.name}'s turn`;
@@ -705,23 +920,30 @@ function renderGame() {
   const banner = S.phase === 'gameOver' ? `<div class="panel" style="margin-bottom:12px;border-color:var(--good)"><h2>${esc(S.result)}</h2></div>`
     : S.summary ? `<div class="panel summary" style="margin-bottom:12px"><b>Round ${S.round}:</b> ${esc(S.summary.text)}</div>` : '';
 
+  // Header: Quit always top right, Undo always bottom right.
   return `
-  <header><h1>☠ Seven Secrets</h1><span class="muted">Round ${S.round} · ${esc(modeTxt)} · bust over ${T()}</span>
-    <span class="phase">${esc(phase)}</span><span class="spacer"></span>
-    <button data-a="undo" ${HIST.length ? '' : 'disabled'}>↶ Undo</button>
-    <button data-a="toSetup">Setup</button>
-    ${mainBtn}</header>
+  <header>
+    <div class="hrow"><h1 class="fixed">Seven Secrets</h1><span class="muted fit">Round ${S.round} · ${esc(modeTxt)} · bust over ${T()}</span>
+      <span class="spacer"></span><button class="fixed" data-a="toSetup">Quit to setup menu</button></div>
+    <div class="hrow"><span class="phase fit">${esc(phase)}</span>${mainBtn}
+      <span class="spacer"></span><button class="fixed" data-a="undo" ${HIST.length ? '' : 'disabled'}>↶ Undo</button></div>
+  </header>
   <main><div class="layout">
     <div>${banner}${teamBar}<div class="players">${cards}</div></div>
     <div>
       <div class="panel"><h2>Discard pile (${S.discard.length})</h2>
-        <div class="chips">${S.discard.length ? S.discard.map(d => `<span class="chip ${d.kind === 'doubles' ? 'dd' : ''}">${dieLabel(d)}</span>`).join('') : '<span class="muted small">empty</span>'}</div></div>
+        <div class="chips">${S.discard.length ? S.discard.map(d => dieChip(d)).join('') : '<span class="muted small">empty</span>'}</div></div>
       <div class="panel" style="margin-top:12px"><h2>Log</h2>
         <div class="log">${S.log.slice().reverse().map(l => `<div class="${l.cls}">${esc(l.text)}</div>`).join('')}</div></div>
-      <div class="panel" style="margin-top:12px"><details><summary>Rules.txt</summary><pre class="rules">${esc(RULES_TXT)}</pre></details></div>
+      <div class="panel" style="margin-top:12px"><details><summary>Rules</summary><pre class="rules">${esc(RULES_TXT)}</pre></details></div>
     </div>
   </div></main>`;
 }
+
+const dieTitle = d => d.kind === 'normal' ? '' : `title="${esc(facesText(d.faces))}"`;
+const dieChip = (d, attrs) => attrs
+  ? `<button class="chip ${d.kind === 'doubles' ? 'dd' : ''}" ${dieTitle(d)} ${attrs}>${esc(dieLabel(d))}</button>`
+  : `<span class="chip ${d.kind === 'doubles' ? 'dd' : ''}" ${dieTitle(d)}>${esc(dieLabel(d))}</span>`;
 
 function renderPlayer(p, i) {
   const t = total(p), tgt = T(), r = p.r;
@@ -743,16 +965,16 @@ function renderPlayer(p, i) {
   if (S.phase === 'reveal' && r.choice && r.choice !== 'stick') badges.push('<span class="badge">rolling</span>');
   if (rule('negative') && p.negStart > 0) badges.push(`<span class="badge">− charges: ${p.negLeft}</span>`);
 
+  const sign = e => typeof e.value === 'number' ? (e.neg ? '−' : '+') : '';
   const rolls = r.perm.length ? [
-    ...r.perm.map((v, k) => `<span class="die"><small>d${p.permSides[k]}</small>${v}</span>`),
-    ...r.dbl.map(v => `<span class="die dbl"><small>doubles</small>+${v}</span>`),
-    ...r.extra.map(e => `<span class="die ${e.neg ? 'neg' : 'extra'}"><small>${e.die.kind === 'doubles' ? 'DD ' : ''}d${e.die.sides}</small>${e.neg ? '−' : '+'}${e.value}</span>`),
+    ...r.perm.map((v, k) => `<span class="die"><small>${esc(p.permDice[k].label)}</small>${faceHtml(v)}</span>`),
+    ...r.seq.map(e => `<span class="die ${e.src === 'dbl' || e.die.kind === 'doubles' ? 'dbl' : e.neg ? 'neg' : 'extra'}"><small>${esc(e.src === 'dbl' ? 'doubles' : e.die.label)}</small>${sign(e)}${faceHtml(e.value)}</span>`),
   ].join('') : '<span class="muted small">not rolled yet</span>';
 
   let choiceInfo = '';
   if ((S.phase === 'choose' || S.phase === 'reveal') && r.choice && r.choice !== 'stick') {
     const d = p.pool.find(x => x.id === r.choice.dieId);
-    choiceInfo = `<div class="small muted" style="margin-top:4px">Chosen: ${rule('openChoices') ? `<b>${r.choice.neg ? 'negative ' : ''}${esc(dieLabel(d))}</b>` : `<span title="peek: ${r.choice.neg ? 'negative ' : ''}${esc(dieLabel(d))}">🎲 hidden (hover to peek)</span>`}</div>`;
+    choiceInfo = `<div class="small muted" style="margin-top:4px">Chosen: ${rule('openChoices') ? `<b>${r.choice.neg ? 'negative ' : ''}${esc(dieLabel(d))}</b>` : `<span title="peek: ${r.choice.neg ? 'negative ' : ''}${esc(dieLabel(d))}">hidden die (hover to peek)</span>`}</div>`;
   }
 
   const scoreTxt = rule('gameMode') === 'lives' ? `<b>${'♥'.repeat(Math.max(0, Math.min(p.lives, 12)))}${p.lives > 12 ? '+' : ''}</b><br>${p.lives} lives · ${p.points} wins` : `<b>${p.points}</b><br>wins`;
@@ -766,7 +988,7 @@ function renderPlayer(p, i) {
     <div class="rolls">${rolls}</div>
     ${choiceInfo}
     <div class="small muted" style="margin-top:6px">Extra dice (${p.pool.length}):</div>
-    <div class="chips">${p.pool.length ? p.pool.map(d => `<span class="chip ${d.kind === 'doubles' ? 'dd' : ''}">${esc(dieLabel(d))}</span>`).join('') : '<span class="muted small">none left</span>'}</div>
+    <div class="chips">${p.pool.length ? p.pool.map(d => dieChip(d)).join('') : '<span class="muted small">none left</span>'}</div>
     ${isTurn ? renderTurn(p) : ''}
     ${hasPrompt ? renderPrompt(p) : ''}
     <div style="margin-top:8px;text-align:right"><button class="small" data-a="toggleOut" data-pi="${i}" title="manual fix">${p.out ? 'Return to game' : 'Remove from game'}</button></div>
@@ -776,23 +998,28 @@ function renderPlayer(p, i) {
 function renderTurn(p) {
   const over = total(p) > T();
   const negOk = rule('negative') && p.negLeft > 0;
+  const canTrade = rule('coinTrade') && coinsOf(p).length && S.discard.length;
   return `<div class="box ask"><b>Your turn.</b> ${over ? `You are over ${T()}. You aren't bust yet while you have a negative charge. ` : ''}Pick a die to roll (it stays hidden), or stick.
-    ${negOk ? `<div class="row"><label><input type="checkbox" data-a="negToggle" ${UI.neg ? 'checked' : ''} > Roll it as negative (${p.negLeft} left)</label></div>` : ''}
-    <div class="row">${p.pool.map(d => `<button class="chip ${d.kind === 'doubles' ? 'dd' : ''}" data-a="choose" data-die="${d.id}">${esc(dieLabel(d))}</button>`).join('')}</div>
-    <div class="row"><button data-a="stick">Stick on ${total(p)}</button></div></div>`;
+    ${negOk ? `<div class="row"><label><input type="checkbox" data-a="negToggle" ${UI.neg ? 'checked' : ''}> Roll it as negative (${p.negLeft} left)</label></div>` : ''}
+    <div class="row">${p.pool.map(d => dieChip(d, `data-a="choose" data-die="${d.id}"`)).join('')}</div>
+    <div class="row"><button data-a="stick">Stick on ${total(p)}</button></div>
+    ${canTrade ? `<div class="row small"><span class="muted">Trade a d2 (coin) for:</span>${S.discard.map(d => dieChip(d, `data-a="trade" data-die="${d.id}"`)).join('')}</div>` : ''}
+  </div>`;
 }
 
 function renderPrompt(p) {
   const pr = S.prompt;
-  if (pr.type === 'bonus') return `<div class="box ask"><b>Max + 1!</b> Take a die from the discard pile, or gain the doubles die.
-    <div class="row">${S.discard.map(d => `<button class="chip" data-a="answer" data-arg="${d.id}">${esc(dieLabel(d))}</button>`).join('') || '<span class="muted small">discard pile is empty</span>'}</div>
-    <div class="row"><button data-a="answer" data-arg="dd">Gain doubles die (${esc(doublesFaces().join('/'))})</button><button data-a="answer" data-arg="skip">Skip</button></div></div>`;
-  if (pr.type === 'doubles') return `<div class="box ask"><b>Doubles!</b> Roll the doubles die (${esc(doublesFaces().join('/'))}) and add it?
+  const dd = esc(facesText(doublesFaces()));
+  if (pr.type === 'bonus') return `<div class="box ask"><b>Max + min!</b> Take a die from the discard pile, or gain the doubles die as an extra die you can use any time.
+    <div class="row">${S.discard.map(d => dieChip(d, `data-a="answer" data-arg="${d.id}"`)).join('') || '<span class="muted small">discard pile is empty</span>'}</div>
+    <div class="row"><button data-a="answer" data-arg="dd">Gain doubles die (${dd})</button><button data-a="answer" data-arg="skip">Skip</button></div></div>`;
+  if (pr.type === 'doubles') return `<div class="box ask"><b>Doubles!</b> Roll the doubles die (${dd}) and add it?
+    ${!rule('rerollAfterDoubles') && rule('overReroll') !== 'off' ? `<div class="small muted">If you roll it, you give up your re-roll should you go over ${T()}.</div>` : ''}
     <div class="row"><button data-a="answer" data-arg="yes">Roll it</button><button data-a="answer" data-arg="no">No thanks</button></div></div>`;
   if (pr.type === 'over') return `<div class="box ask"><b>Over ${T()}!</b> Choose a permanent die to re-roll.
-    <div class="row">${p.permSides.map((s, k) => `<button data-a="answer" data-arg="${k}">d${s} (${p.r.perm[k]})</button>`).join('')}</div></div>`;
+    <div class="row">${p.permDice.map((d, k) => `<button data-a="answer" data-arg="${k}">${esc(d.label)} (${faceHtml(p.r.perm[k])})</button>`).join('')}</div></div>`;
   if (pr.type === 'salvage') return `<div class="box ask"><b>Winner's salvage:</b> take one die from the discard pile.
-    <div class="row">${S.discard.map(d => `<button class="chip" data-a="answer" data-arg="${d.id}">${esc(dieLabel(d))}</button>`).join('')}<button data-a="answer" data-arg="skip">Skip</button></div></div>`;
+    <div class="row">${S.discard.map(d => dieChip(d, `data-a="answer" data-arg="${d.id}"`)).join('')}<button data-a="answer" data-arg="skip">Skip</button></div></div>`;
   return '';
 }
 
